@@ -565,27 +565,38 @@ def build_event_cue(
         body = f"主人刚开了一局英雄联盟（{where}）。{mine}{lane_text}"
 
     elif event_name == "FirstBlood":
-        # **实测结论（2026-11-16，可自证）**：FirstBlood 的 Recipient 是
-        # **拿到一血的人**（击杀者），不是被杀的那个。
+        # **实测结论（2026-11-29）**：FirstBlood 的 Recipient 是
+        # **被一血的那个（被杀者）**，不是拿一血的人。
         #
-        # 证据：那天的日志里同时出现了
-        #   [一血] 抑制同一击杀的人头播报（爱好挨打 → 蛮族之王（电脑））
-        #   已发送（first_blood）：主人拿到了一血。
-        # 抑制逻辑要求 Recipient ∈ {击杀者, 被杀者}，"主人拿到一血"要求
-        # Recipient 是主人；两者交集只有"Recipient = 主人 = 击杀者"。
+        # 决定性证据（2026-11-29 训练模式，单人 + 电脑）：
+        #   [一血] 抑制同一击杀的人头播报（虚空之女（电脑） → 爱好挨打）
+        # 主人就叫「爱好挨打」，对手是电脑「虚空之女」。也就是说
+        # Recipient = 爱好挨打 = **主人**，KillerName = 电脑 —— 主人被拿一血。
         #
-        # 所以这里不再做"我方但不是我 → 被拿一血"那套反推（前提本来就不
-        # 成立），只按事实分三档：主人拿的 / 别人拿的。
+        # 旁证（2026-11-27 第 1 局）：
+        #   阵容：… 虚空恐惧（辅助）
+        #   一血抑制：（Logos → 爱你孤身走暗巷zy）
+        #   播报：主人拿到了一血。          ← 旧逻辑的错话
+        #   随后：主人助攻，无极剑圣 拿下了对面的 麦林炮手
+        # 辅助不可能自己拿一血、同时又给队友助攻，所以主人不是击杀者。
+        #
+        # 更早的 2026-11-16 注释推断 Recipient 是击杀者，那个推理有漏洞：
+        # "Recipient 是主人"和"主人是击杀者"并不等价。
         recipient = str(event.get("Recipient") or "").strip()
         if state.is_me(recipient):
-            body = "主人拿到了一血！"
+            # 主人是被一血的那个 —— 这不是好事，得如实说。
+            killer = str(event.get("KillerName") or "").strip()
+            who = _champion_of(killer, state, names) if killer else ""
+            body = (
+                f"主人被对面的 {who} 拿了一血。" if who else "主人被拿了一血。"
+            )
         elif only_mine:
-            # 不是主人拿的 —— 不关主人的事（only_mine 就是要安静）。
+            # 不是主人的事 —— only_mine 就是要安静。
             return None
         elif state.side_of(recipient) == "ally":
-            body = "这局的一血被主人这边拿走了。"
+            body = "主人这边的队友被拿了一血。"
         elif state.side_of(recipient) == "enemy":
-            body = "这局的一血被对面拿走了。"
+            body = "对面的被拿了一血。"
         else:
             body = "这局的一血已经产生了。"
 
