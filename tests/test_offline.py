@@ -873,6 +873,14 @@ class TestCues(unittest.TestCase):
             cue = cues.build_event_cue(event, self.state)
             self.assertNotIn("补刀", cue.text, f"{event['EventName']} 仍带补刀")
 
+    def test_score_line_has_no_turret_count(self):
+        """比分只讲人头，不带塔数（2026-11-28 用户指定）。"""
+        state = game_model.MatchState.from_all_game_data(_all_game_data())
+        state.ally_turrets, state.enemy_turrets = 9, 4
+        line = state.score_line()
+        self.assertNotIn("塔", line, f"比分里出现了塔数：{line}")
+        self.assertIn("我方击杀", line)
+
     def test_nexus_turret_is_detected_in_both_formats(self):
         """门牙塔识别：国服 P5/P4，国际服 05/04。"""
         for raw in (

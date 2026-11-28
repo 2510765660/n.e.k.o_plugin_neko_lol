@@ -222,7 +222,10 @@ class NekoLolPlugin(NekoPluginBase):
         # 双方各拿了几条小龙。接口不给"这是第几条"，只能自己数。
         # 换局时清零（见 _adopt_session）。
         # 本局双方各拆掉几座塔。接口不给，只能数 TurretKilled 事件。
-        # 用来说明"人头落后但塔数占优"这类局面（见 score_line）。
+        #
+        # 注意：自 2026-11-28 起**没有任何播报读它**（比分不再带塔数）。
+        # 保留是因为以后可能要用（比如赛后总结细项、LLM 工具），成本只是
+        # 每条 TurretKilled 加一次加法 + 一行日志。真要精简可以整条删掉。
         self._turret_counts: dict[str, int] = {"ally": 0, "enemy": 0}
         self._dragon_counts: dict[str, int] = {"ally": 0, "enemy": 0}
         # 本局的龙魂属性 = **本局第 3 条被击败的小龙**的属性（不分哪方）。
@@ -983,8 +986,8 @@ class NekoLolPlugin(NekoPluginBase):
     def _count_turret(self, event: dict, state: MatchState) -> None:
         """数一座塔。归属看结构名里的队伍 tag（T1/T2、TOrder/TChaos）。
 
-        接口的 allPlayers 不给塔数，只能自己数 —— 赛后总结靠它解释
-        "人头落后但塔数占优"这种局面。
+        接口的 allPlayers 不给塔数，只能自己数。目前只写进快照、没有播报
+        消费者（2026-11-28 起比分不再带塔数），留着备用。
         """
         info = _parse_structure(event.get("TurretKilled"))
         side = _side_from_team_tag(info["raw_team"], state)

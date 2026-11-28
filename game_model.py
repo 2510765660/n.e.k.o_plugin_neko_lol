@@ -385,17 +385,10 @@ class MatchState:
         else:
             verdict = "（双方持平）"
 
-        # 人头落后却赢了是常事（偷家、翻盘），不说清就会被模型解释成
-        # "虽然落后但还是赢了"这种别扭话。塔数能直接解释局面。
-        towers = ""
-        if self.ally_turrets or self.enemy_turrets:
-            towers = (
-                f"，我方拆了 {self.ally_turrets} 座塔、"
-                f"敌方拆了 {self.enemy_turrets} 座"
-            )
-            if lead < 0 and self.ally_turrets > self.enemy_turrets:
-                towers += "（塔数占优）"
-        return f"我方击杀 {ally_k}，敌方击杀 {enemy_k}{verdict}{towers}"
+        # 刻意**不带塔数**（2026-11-28 用户指定）：比分只讲人头，
+        # 塔数塞进来会让这一行变长，而且模型常把它念成"拆了九座塔"
+        # 这种和比分无关的句子。
+        return f"我方击杀 {ally_k}，敌方击杀 {enemy_k}{verdict}"
 
     @staticmethod
     def _human_duration(total_seconds: float) -> str:
