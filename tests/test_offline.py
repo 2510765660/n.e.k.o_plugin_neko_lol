@@ -1317,6 +1317,23 @@ class TestCues(unittest.TestCase):
         ):
             self.assertIn(expect, cues._turret_label(raw), raw)
 
+    def test_instruction_does_not_ask_model_to_invent_nicknames(self):
+        """提示语不能要求模型"把官方全称换成外号"。
+
+        2026-11-30 实测：那句要求会让模型顺着"换个叫法"的暗示，把英雄名
+        换成**职能相近的另一个英雄**（看到 ADC 被击杀就说成薇恩/伊泽瑞尔）。
+        外号映射应该由 champion_aliases.json 在插件侧做。
+        """
+        for text in (
+            cues._SPEAK_INSTRUCTION,
+            cues.build_summary_cue(self.state).text,
+            cues.build_post_game_cue(self.state, result="Win").text,
+        ):
+            self.assertNotIn("用玩家平时的叫法", text, text[:120])
+            self.assertNotIn("说盖伦", text, text[:120])
+        # 但"别换人"这条必须在
+        self.assertIn("不要换成别的英雄", cues._SPEAK_INSTRUCTION)
+
     def test_cue_forbids_hallucination(self):
         """提示语必须明确禁止模型编造，否则游戏播报会开始胡说。"""
         cue = cues.build_event_cue(
@@ -1324,8 +1341,11 @@ class TestCues(unittest.TestCase):
             self.state,
         )
         self.assertIn("不要编造", cue.text)
-        # 收尾指令必须要求模型把官方全称换成玩家常用叫法
-        self.assertIn("用玩家平时的叫法", cue.text)
+        # 收尾指令必须要求"别换英雄"。
+        # 早先这里要求"用玩家平时的叫法"，实测会诱导模型把英雄换成
+        # 职能相近的另一个（ADC 说成薇恩、上单说成剑姬）。外号映射改由
+        # champion_aliases.json 在插件侧完成。
+        self.assertIn("不要换成别的英雄", cue.text)
 
 
 
