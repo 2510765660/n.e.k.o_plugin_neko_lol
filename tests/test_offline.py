@@ -1433,29 +1433,29 @@ class TestOnlyMyEvents(unittest.TestCase):
 
     # ── 一血 ────────────────────────────────────────────────────
 
-    def test_first_blood_against_me(self):
-        """主人被拿一血 —— Recipient 是**被杀者**，所以这是坏消息。
+    def test_first_blood_taken_by_me(self):
+        """主人拿到一血 —— Recipient 是**击杀者**。
 
-        2026-11-29 决定性证据：单人训练局里
-          [一血] 抑制同一击杀的人头播报（虚空之女（电脑） → 爱好挨打）
-        主人叫「爱好挨打」，Recipient 就是主人自己，而他是被杀的那个。
+        2026-11-30 复核（三局交叉验证，见 cues.py 注释）：
+        11-29 01:25 训练局里抑制日志是「虚空之女（电脑） → 爱好挨打」，
+        主人「爱好挨打」在这局**没播**一血。若 Recipient 是被杀者，
+        主人就该被播，与事实矛盾 —— 所以 Recipient = 击杀者 = 电脑。
         """
         cue = cues.build_event_cue(
-            {
-                "EventName": "FirstBlood",
-                "Recipient": "我",
-                "KillerName": "敌人A",
-            },
+            {"EventName": "FirstBlood", "Recipient": "我"},
             self.state,
             only_mine=True,
         )
         self.assertIsNotNone(cue)
-        self.assertIn("主人被对面的", cue.text, cue.text)
-        self.assertIn("拿了一血", cue.text)
-        self.assertNotIn("主人拿到了一血", cue.text, "方向反了")
+        self.assertIn("主人拿到了一血", cue.text, cue.text)
+        self.assertNotIn("主人被", cue.text, "方向反了")
 
-    def test_first_blood_with_bot_suffix_killer(self):
-        """击杀者是「虚空之女（电脑）」时要说干净的英雄名，不带后缀。"""
+    def test_first_blood_recipient_with_bot_suffix(self):
+        """Recipient 带「（电脑）」后缀时也要认出是不是主人。
+
+        人机局里 Recipient 可能是「爱好挨打」，也可能是带后缀的形态；
+        is_me 走归一化比较，两种写法都要认。
+        """
         players = [
             _player("我", "含羞蓓蕾", "ORDER"),
             _player("虚空之女（电脑）", "虚空之女", "CHAOS"),
@@ -1463,15 +1463,14 @@ class TestOnlyMyEvents(unittest.TestCase):
         state = game_model.MatchState.from_all_game_data(
             _all_game_data(players=players), trust_lane_order=True
         )
+        # 主人拿一血（Recipient 是主人，带后缀形态）
         cue = cues.build_event_cue(
-            {"EventName": "FirstBlood", "Recipient": "我",
-             "KillerName": "虚空之女（电脑）"},
+            {"EventName": "FirstBlood", "Recipient": "我（电脑）"},
             state,
             only_mine=True,
         )
-        self.assertIsNotNone(cue)
-        self.assertIn("主人被对面的 虚空之女 拿了一血", cue.text, cue.text)
-        self.assertNotIn("（电脑）", cue.text, "后缀漏进播报了")
+        self.assertIsNotNone(cue, "带后缀的主人文没认出来")
+        self.assertIn("主人拿到了一血", cue.text, cue.text)
 
     def test_first_blood_not_mine_is_silent(self):
         """接口只给"谁被拿一血"，给不了"谁拿的"。
@@ -1490,14 +1489,14 @@ class TestOnlyMyEvents(unittest.TestCase):
             )
 
     def test_first_blood_full_mode_names_the_side(self):
-        """only_mine=False 时，按被杀者所属阵营说清楚。"""
+        """only_mine=False 时，按**拿到一血的人**所属阵营说清楚。"""
         cue = cues.build_event_cue(
             {"EventName": "FirstBlood", "Recipient": "敌人A"},
             self.state,
             only_mine=False,
         )
         self.assertIsNotNone(cue)
-        self.assertIn("对面的被拿了一血", cue.text, cue.text)
+        self.assertIn("被对面拿走了", cue.text, cue.text)
 
         cue2 = cues.build_event_cue(
             {"EventName": "FirstBlood", "Recipient": "队友A"},
@@ -1505,7 +1504,7 @@ class TestOnlyMyEvents(unittest.TestCase):
             only_mine=False,
         )
         self.assertIsNotNone(cue2)
-        self.assertIn("队友被拿了一血", cue2.text, cue2.text)
+        self.assertIn("被主人这边拿走了", cue2.text, cue2.text)
 
     # ── 集成：主流程真的会静音 ──────────────────────────────────
 

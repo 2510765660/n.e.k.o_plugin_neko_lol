@@ -565,38 +565,28 @@ def build_event_cue(
         body = f"主人刚开了一局英雄联盟（{where}）。{mine}{lane_text}"
 
     elif event_name == "FirstBlood":
-        # **实测结论（2026-11-29）**：FirstBlood 的 Recipient 是
-        # **被一血的那个（被杀者）**，不是拿一血的人。
+        # **实测结论（2026-11-30 复核）**：FirstBlood 的 Recipient 是
+        # **拿到一血的那个人（击杀者）**。
         #
-        # 决定性证据（2026-11-29 训练模式，单人 + 电脑）：
-        #   [一血] 抑制同一击杀的人头播报（虚空之女（电脑） → 爱好挨打）
-        # 主人就叫「爱好挨打」，对手是电脑「虚空之女」。也就是说
-        # Recipient = 爱好挨打 = **主人**，KillerName = 电脑 —— 主人被拿一血。
+        # 三局日志交叉验证（11-29）：
+        #   01:25 训练局  抑制：（虚空之女（电脑） → 爱好挨打）  主人=爱好挨打
+        #                 → 一血**没播**。若 Recipient 是被杀者，主人就该被播，
+        #                   与事实矛盾；所以 Recipient = 击杀者 = 电脑。
+        #   23:17、23:59  抑制：（Logos → 某某）→ **播了**。
+        #                 主人就是 Logos（killer 位置）。
         #
-        # 旁证（2026-11-27 第 1 局）：
-        #   阵容：… 虚空恐惧（辅助）
-        #   一血抑制：（Logos → 爱你孤身走暗巷zy）
-        #   播报：主人拿到了一血。          ← 旧逻辑的错话
-        #   随后：主人助攻，无极剑圣 拿下了对面的 麦林炮手
-        # 辅助不可能自己拿一血、同时又给队友助攻，所以主人不是击杀者。
-        #
-        # 更早的 2026-11-16 注释推断 Recipient 是击杀者，那个推理有漏洞：
-        # "Recipient 是主人"和"主人是击杀者"并不等价。
+        # 11-29 早先误判成"被杀者"，是因为把日志格式看成了
+        # `victim → killer`（实际是 `killer → victim`），结论整个反了。
         recipient = str(event.get("Recipient") or "").strip()
         if state.is_me(recipient):
-            # 主人是被一血的那个 —— 这不是好事，得如实说。
-            killer = str(event.get("KillerName") or "").strip()
-            who = _champion_of(killer, state, names) if killer else ""
-            body = (
-                f"主人被对面的 {who} 拿了一血。" if who else "主人被拿了一血。"
-            )
+            body = "主人拿到了一血！"
         elif only_mine:
-            # 不是主人的事 —— only_mine 就是要安静。
+            # 不是主人拿的 —— 不关主人的事。
             return None
         elif state.side_of(recipient) == "ally":
-            body = "主人这边的队友被拿了一血。"
+            body = "这局的一血被主人这边拿走了。"
         elif state.side_of(recipient) == "enemy":
-            body = "对面的被拿了一血。"
+            body = "这局的一血被对面拿走了。"
         else:
             body = "这局的一血已经产生了。"
 

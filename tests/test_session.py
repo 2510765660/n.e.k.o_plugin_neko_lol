@@ -270,32 +270,31 @@ class TestSessionLifecycle(unittest.IsolatedAsyncioTestCase):
 
         self.assertRegex(h.texts, r"主人被对面的 Zed(（上单）)? 击杀了")
 
-    async def test_first_blood_recipient_is_the_victim(self):
-        """FirstBlood 的 Recipient 是**被杀者**，不是拿一血的人。
+    async def test_first_blood_recipient_is_the_killer(self):
+        """FirstBlood 的 Recipient 是**拿到一血的人**（击杀者）。
 
-        决定性证据（2026-11-29 单人训练局）：
-          [一血] 抑制同一击杀的人头播报（虚空之女（电脑） → 爱好挨打）
-        主人叫「爱好挨打」，Recipient 正是主人，而他是被电脑杀掉的那个。
+        2026-11-30 三局交叉验证：
+          01:25 训练局  抑制：（虚空之女（电脑） → 爱好挨打）主人=爱好挨打
+                       → 一血**没播**。若 Recipient 是被杀者，主人就该被播，
+                         与事实矛盾。所以 Recipient = 击杀者 = 电脑。
+          23:17 / 23:59 抑制：（Logos → 某某）→ **播了**，主人正是 Logos。
 
-        早先（2026-11-16）推断成"Recipient 是击杀者"，于是主人被拿一血
-        时会播成"主人拿到了一血" —— 方向完全反了。
+        中间一度误判成"被杀者"（把日志格式看成 victim → killer），已回滚。
         """
         h = await self._harness()
         _start_fresh_game(h)
         await h.poll(times=1)
 
-        # 主人被敌人拿一血
+        # 主人（"我"）拿到一血
         h.client.events.append(
-            fixtures.simple_event(1, "FirstBlood", Recipient="我",
-                                  KillerName="敌人A", at=30.0)
+            fixtures.simple_event(1, "FirstBlood", Recipient="我", at=30.0)
         )
-        h.client.events.append(fixtures.kill_event(2, "敌人A", "我", at=30.0))
+        h.client.events.append(fixtures.kill_event(2, "我", "敌人A", at=30.0))
         h.client.data = fixtures.make_all_game_data(game_time=30.0)
         await h.poll(times=10, dt=2.0)
 
-        self.assertIn("主人被对面的", h.texts, h.texts)
-        self.assertIn("拿了一血", h.texts)
-        self.assertNotIn("主人拿到了一血", h.texts, "方向反了：主人成了拿一血的人")
+        self.assertIn("主人拿到了一血", h.texts, h.texts)
+        self.assertNotIn("主人被", h.texts, "方向反了")
 
     async def test_first_blood_by_teammate_is_silent_when_only_mine(self):
         """only_my_events 开着时，队友拿的一血不关主人事，不说。"""
