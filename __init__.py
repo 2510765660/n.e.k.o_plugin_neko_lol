@@ -260,6 +260,8 @@ class NekoLolPlugin(NekoPluginBase):
         self._others_multi = self._new_others_multi()
         # 主人自己的多杀（攒 4 秒取最高档，只播一句）。
         self._my_multi = MyMultikill()
+        # 上一次主人击杀的对局时刻（秒）。用来判断"刚杀完紧接着就死"。
+        self._last_my_kill_at: float = -1e9
         self._milestones = LaneMilestones()
         # 上一次带战绩行的时刻（单调时钟），用于冷却。0 = 还没有过。
         self._last_stats_at: float = 0.0
@@ -429,6 +431,7 @@ class NekoLolPlugin(NekoPluginBase):
         self._others_multi = self._new_others_multi()
         self._my_multi = MyMultikill()
         self._milestones = LaneMilestones()
+        self._last_my_kill_at = -1e9
         self._game_start_announced = False
         # 上一局的播报和阵容不能带进新局 —— 否则开局问"刚才发生了什么"
         # 会答出上一局的事，问"两边都有谁"会对不上当前阵容。
@@ -784,10 +787,28 @@ class NekoLolPlugin(NekoPluginBase):
         streak_before = self._my_streak
         if kind == "my_kill":
             self._my_streak += 1
+            # 记下时刻，供"刚杀完就死"的抑制判断。
+            self._last_my_kill_at = state.game_time
         elif kind == "my_death":
             self._my_streak = 0
 
         streak_note = self._streak_note_for(kind, streak_before)
+
+        # 刚击杀完紧接着阵亡 —— 可选跳过（默认关）。
+        # 放在 streak_note 之后：超神被终结这类有信息量的阵亡不受影响，
+        # 否则会把最该说的那句一起吞掉。
+        if (
+            kind == "my_death"
+            and self._cfg.skip_death_after_kill
+            and not streak_note
+        ):
+            gap = state.game_time - self._last_my_kill_at
+            if 0.0 <= gap <= self._cfg.skip_death_window:
+                self._log(
+                    f"[播报] 跳过阵亡：{gap:.1f} 秒前刚击杀"
+                    f"（阈值 {self._cfg.skip_death_window:.0f} 秒）"
+                )
+                return
 
         # 大乱斗降噪：死亡只播有信息量的（连杀被断 / 短时间连续阵亡）。
         if kind == "my_death":
@@ -1489,6 +1510,7 @@ class NekoLolPlugin(NekoPluginBase):
             ],
             "dry_run": bool(self._cfg.dry_run),
             "show_prompt_in_chat": bool(self._cfg.show_prompt_in_chat),
+            "skip_death_after_kill": bool(self._cfg.skip_death_after_kill),
             "enabled": bool(self._cfg.enabled),
             "in_game": bool(self._in_game),
             "game_time": state.game_time_label if state is not None else "",
@@ -1594,6 +1616,44 @@ class NekoLolPlugin(NekoPluginBase):
         )
         self._log(
             f"[设置] 聊天里显示提示文本 → {'开' if want else '关'}"
+            f"（持久化{'成功' if persisted else '失败，本次运行内仍生效'}）"
+        )
+        return Ok({"enabled": want, "persisted": persisted})
+
+    @ui.action(
+        id="set_skip_death_after_kill",
+        label=tr("actions.set_skip_death_after_kill.label",
+                 default="切换击杀后阵亡静音"),
+        refresh_context=True,
+    )
+    @plugin_entry(
+        id="set_skip_death_after_kill",
+        name=tr("entries.set_skip_death_after_kill.name",
+                default="切换击杀后阵亡静音"),
+        description=tr(
+            "entries.set_skip_death_after_kill.description",
+            default="刚击杀完紧接着阵亡时，跳过那条阵亡播报。由插件面板调用。",
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean",
+                    "description": "true 跳过刚击杀后的阵亡播报，false 照常播。",
+                },
+            },
+            "required": ["enabled"],
+            "additionalProperties": False,
+        },
+    )
+    async def set_skip_death_after_kill(self, enabled: bool = False, **_):
+        want = bool(enabled)
+        self._cfg.skip_death_after_kill = want
+        persisted = await self._persist_config(
+            {"neko_lol": {"skip_death_after_kill": want}}
+        )
+        self._log(
+            f"[设置] 击杀后阵亡静音 → {'开' if want else '关'}"
             f"（持久化{'成功' if persisted else '失败，本次运行内仍生效'}）"
         )
         return Ok({"enabled": want, "persisted": persisted})

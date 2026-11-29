@@ -8,6 +8,9 @@
     },
     "set_show_prompt_in_chat": {
       "label": "切换提示文本显示"
+    },
+    "set_skip_death_after_kill": {
+      "label": "切换击杀后阵亡静音"
     }
   },
   "entries": {
@@ -34,6 +37,10 @@
     "set_show_prompt_in_chat": {
       "name": "切换提示文本显示",
       "description": "控制播报的提示文本要不要显示在聊天窗口。关掉时猫娘照样带语音回应，只是聊天里看不到那段括号提示。由插件面板调用。"
+    },
+    "set_skip_death_after_kill": {
+      "name": "切换击杀后阵亡静音",
+      "description": "刚击杀完紧接着阵亡时，跳过那条阵亡播报。由插件面板调用。"
     }
   }
 }

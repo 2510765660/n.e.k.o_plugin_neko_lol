@@ -88,6 +88,7 @@ type SettingsState = {
   event_groups?: EventGroup[]
   dry_run?: boolean
   show_prompt_in_chat?: boolean
+  skip_death_after_kill?: boolean
   enabled?: boolean
   in_game?: boolean
   game_time?: string
@@ -196,6 +197,8 @@ export default function NekoLolSettingsPanel(props: PluginSurfaceProps<SettingsS
   const [dryRun, setDryRun] = useState(false)
   const [showPrompt, setShowPrompt] = useState(false)
   const [promptBusy, setPromptBusy] = useState(false)
+  const [skipDeath, setSkipDeath] = useState(false)
+  const [skipDeathBusy, setSkipDeathBusy] = useState(false)
   const [dryBusy, setDryBusy] = useState(false)
   const [error, setError] = useState("")
 
@@ -205,6 +208,7 @@ export default function NekoLolSettingsPanel(props: PluginSurfaceProps<SettingsS
     events: events.map((item) => [item.key, item.enabled !== false]),
     dry: !!state.dry_run,
     prompt: !!state.show_prompt_in_chat,
+    skipDeath: !!state.skip_death_after_kill,
   })
 
   useEffect(() => {
@@ -213,6 +217,7 @@ export default function NekoLolSettingsPanel(props: PluginSurfaceProps<SettingsS
     setLocal(next)
     setDryRun(!!state.dry_run)
     setShowPrompt(!!state.show_prompt_in_chat)
+    setSkipDeath(!!state.skip_death_after_kill)
   }, [signature])
 
   const toggleEvent = async (key: string, value: boolean) => {
@@ -255,6 +260,20 @@ export default function NekoLolSettingsPanel(props: PluginSurfaceProps<SettingsS
       setError(String((exc && exc.message) || exc))
     } finally {
       setPromptBusy(false)
+    }
+  }
+
+  const toggleSkipDeath = async (value: boolean) => {
+    setSkipDeath(value)
+    setSkipDeathBusy(true)
+    setError("")
+    try {
+      await props.api.call("set_skip_death_after_kill", { enabled: value })
+    } catch (exc: any) {
+      setSkipDeath(!value)
+      setError(String((exc && exc.message) || exc))
+    } finally {
+      setSkipDeathBusy(false)
     }
   }
 
@@ -364,6 +383,18 @@ export default function NekoLolSettingsPanel(props: PluginSurfaceProps<SettingsS
                 <Text>
                   关掉（默认）时猫娘照样读到并带语音回应，只是聊天窗口里看不到
                   那段括号提示。想确认模型收到了什么，就打开这个。
+                </Text>
+                <Divider />
+                <Switch
+                  checked={skipDeath}
+                  label="击杀后阵亡静音（5 秒内）"
+                  disabled={skipDeathBusy}
+                  onChange={toggleSkipDeath}
+                />
+                <Text>
+                  打开后：刚击杀完紧接着阵亡，那条阵亡不播。
+                  换掉对面一个后自己也被收掉，两条连着来又吵又打断爽感。
+                  超神被终结这类有信息量的阵亡不受影响。
                 </Text>
               </Stack>
             </Card>

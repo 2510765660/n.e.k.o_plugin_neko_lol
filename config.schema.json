@@ -510,6 +510,36 @@
           },
           "default": true
         },
+        "skip_death_after_kill": {
+          "type": "boolean",
+          "title": "击杀后阵亡静音",
+          "x-title-i18n": {
+            "zh-CN": "击杀后阵亡静音",
+            "zh-TW": "击杀后阵亡静音",
+            "en": "击杀后阵亡静音"
+          },
+          "x-description-i18n": {
+            "zh-CN": "刚击杀完紧接着阵亡时跳过那条阵亡播报。换掉对面一个后自己也被收掉，两条连着来又吵又打断爽感。超神被终结这类有信息量的阵亡不受影响。",
+            "zh-TW": "刚击杀完紧接着阵亡时跳过那条阵亡播报。换掉对面一个后自己也被收掉，两条连着来又吵又打断爽感。超神被终结这类有信息量的阵亡不受影响。",
+            "en": "刚击杀完紧接着阵亡时跳过那条阵亡播报。换掉对面一个后自己也被收掉，两条连着来又吵又打断爽感。超神被终结这类有信息量的阵亡不受影响。"
+          },
+          "default": false
+        },
+        "skip_death_window_seconds": {
+          "type": "number",
+          "title": "击杀后阵亡静音窗口（秒）",
+          "x-title-i18n": {
+            "zh-CN": "击杀后阵亡静音窗口（秒）",
+            "zh-TW": "击杀后阵亡静音窗口（秒）",
+            "en": "击杀后阵亡静音窗口（秒）"
+          },
+          "x-description-i18n": {
+            "zh-CN": "击杀后这么久内阵亡就不播。默认 5 秒。",
+            "zh-TW": "击杀后这么久内阵亡就不播。默认 5 秒。",
+            "en": "击杀后这么久内阵亡就不播。默认 5 秒。"
+          },
+          "default": 5.0
+        },
         "others_multikill_min_streak": {
           "type": "integer",
           "title": "Announce others' multikills from N kills",

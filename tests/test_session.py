@@ -259,6 +259,86 @@ class TestSessionLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("不用特意点名", h.texts)
         self.assertNotIn("助攻：", h.texts)
 
+    async def test_death_right_after_kill_is_silent_when_enabled(self):
+        """开启后：击杀 5 秒内阵亡不播（默认关）。"""
+        h = await self._harness({"skip_death_after_kill": True})
+        _start_fresh_game(h)
+        await h.poll(times=1)
+        await h.settle()
+
+        # t=40 击杀，t=43 阵亡（间隔 3 秒 < 5）
+        h.client.events.append(fixtures.kill_event(1, "我", "敌人A", at=40.0))
+        h.client.data = fixtures.make_all_game_data(game_time=40.0)
+        await h.poll(times=1, dt=3.0)
+
+        h.client.events.append(fixtures.kill_event(2, "敌人A", "我", at=43.0))
+        h.client.data = fixtures.make_all_game_data(game_time=43.0)
+        await h.poll(times=12, dt=2.0)
+
+        self.assertIn("击杀了对面的 Zed", h.texts, h.texts)
+        self.assertNotIn("被对面的 Zed", h.texts,
+                         f"击杀后 3 秒的阵亡被播了：{h.texts}")
+
+    async def test_death_after_window_is_still_announced(self):
+        """超过窗口的阵亡照常播。"""
+        h = await self._harness({"skip_death_after_kill": True})
+        _start_fresh_game(h)
+        await h.poll(times=1)
+        await h.settle()
+
+        h.client.events.append(fixtures.kill_event(1, "我", "敌人A", at=40.0))
+        h.client.data = fixtures.make_all_game_data(game_time=40.0)
+        await h.poll(times=1, dt=3.0)
+
+        # 间隔 10 秒 > 5
+        h.client.events.append(fixtures.kill_event(2, "敌人A", "我", at=50.0))
+        h.client.data = fixtures.make_all_game_data(game_time=50.0)
+        await h.poll(times=12, dt=2.0)
+
+        self.assertIn("被对面的 Zed", h.texts, h.texts)
+
+    async def test_death_after_kill_still_announced_by_default(self):
+        """默认关闭 —— 击杀后马上阵亡照常播。"""
+        h = await self._harness()
+        _start_fresh_game(h)
+        await h.poll(times=1)
+        await h.settle()
+
+        h.client.events.append(fixtures.kill_event(1, "我", "敌人A", at=40.0))
+        h.client.data = fixtures.make_all_game_data(game_time=40.0)
+        await h.poll(times=1, dt=3.0)
+
+        h.client.events.append(fixtures.kill_event(2, "敌人A", "我", at=43.0))
+        h.client.data = fixtures.make_all_game_data(game_time=43.0)
+        await h.poll(times=12, dt=2.0)
+
+        self.assertIn("被对面的 Zed", h.texts, h.texts)
+
+    async def test_legendary_break_is_never_skipped(self):
+        """超神被终结有信息量，即使刚击杀过也要播。"""
+        h = await self._harness({
+            "skip_death_after_kill": True,
+            "window_seconds": 5,
+        })
+        _start_fresh_game(h)
+        await h.poll(times=1)
+        await h.settle()
+
+        # 先攒到 7 连杀
+        eid = 10
+        for i in range(7):
+            h.client.events.append(fixtures.kill_event(eid, "我", "敌人A", at=40.0 + i))
+            eid += 1
+            h.client.data = fixtures.make_all_game_data(game_time=40.0 + i)
+            await h.poll(times=1, dt=1.0)
+
+        # 刚杀完 2 秒就死 —— 但这是"7 连杀被终结"，必须播
+        h.client.events.append(fixtures.kill_event(eid, "敌人A", "我", at=49.0))
+        h.client.data = fixtures.make_all_game_data(game_time=49.0)
+        await h.poll(times=12, dt=2.0)
+
+        self.assertIn("被终结了", h.texts, f"超神被终结被吞了：{h.texts}")
+
     async def test_my_death_announced(self):
         h = await self._harness()
         _start_fresh_game(h)

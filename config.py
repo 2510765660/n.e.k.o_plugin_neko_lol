@@ -115,6 +115,8 @@ SCALAR_KEYS: frozenset[str] = frozenset(
         "ambient_max_wait_seconds",
         "normal_gap_seconds",
         "only_my_events",
+        "skip_death_after_kill",
+        "skip_death_window_seconds",
         "infer_lane_positions",
         "others_multikill_min_streak",
         "others_multikill_settle_seconds",
@@ -238,6 +240,17 @@ class PluginConfig:
     # 打开后：队友拿人头、队友被打死、对面互杀都不播报；一血只在
     # "主人拿到"或"主人被拿一血"时播报。默认开。
     only_my_events: bool = True
+
+    # 刚击杀完紧接着就阵亡时，跳过阵亡播报（默认关）。
+    #
+    # 场景：换掉对面一个后自己也被收掉。两条播报连着来，第二条既吵又
+    # 打断"我杀了人"的爽感。打开后这类阵亡只写日志、不开口。
+    #
+    # 注意：**超神被终结**这类有信息量的阵亡不受影响（见 _handle_champion_kill
+    # 里的判断顺序），否则会把最该说的那句吞掉。
+    skip_death_after_kill: bool = False
+    # 判定"紧接着"的窗口（秒）。
+    skip_death_window: float = 5.0
     # 按 allPlayers 的数组顺序推断分路（上单→打野→中单→ADC→辅助）。
     # 只有**排位和灵活排位**的顺序才是固定的 —— 普通匹配没有位置选择流程。
     # 接口不给队列类型，所以这个开关由你自己按常玩的模式设。
@@ -340,6 +353,10 @@ class PluginConfig:
                 0.0, _float(raw.get("min_broadcast_game_seconds"), 180.0)
             ),
             only_my_events=_bool(raw.get("only_my_events"), True),
+            skip_death_after_kill=_bool(raw.get("skip_death_after_kill"), False),
+            skip_death_window=max(
+                0.0, _float(raw.get("skip_death_window_seconds"), 5.0)
+            ),
             infer_lane_positions=_bool(raw.get("infer_lane_positions"), True),
             others_multikill_min_streak=_int(
                 raw.get("others_multikill_min_streak"), 3
