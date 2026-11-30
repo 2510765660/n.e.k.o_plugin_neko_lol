@@ -40,6 +40,7 @@ from .cues import (
     MyMultikill,
     OthersMultikill,
     _is_nexus_turret,
+    _localize_champion,
     _normalize_body,
     _parse_structure,
     _side_from_team_tag,
@@ -1254,14 +1255,16 @@ class NekoLolPlugin(NekoPluginBase):
         """本局双方阵容的一行摘要。
 
         排位/灵活排位（``lanes_trusted``）时给每个英雄补分路后缀，例如
-        ``虚空恐惧（上单）``；普通匹配和大乱斗不补 —— 那些模式的数组顺序
+        ``大虫子（上单）``；普通匹配和大乱斗不补 —— 那些模式的数组顺序
         不代表分路，硬加等于编造。
 
         认不出某个人时不写空括号，直接只留英雄名。
         """
 
         def label(player) -> str:
-            champion = player.champion or player.name or "未知"
+            champion = _localize_champion(
+                player.champion or player.name or "未知", self._champion_names
+            )
             if not state.lanes_trusted:
                 return champion
             lane = state.lane_of(player.name)
@@ -1372,8 +1375,7 @@ class NekoLolPlugin(NekoPluginBase):
             "查询主人当前英雄联盟对局的实时状态：是否在局内、对局时间、自己的英雄/"
             "KDA/等级/装备、双方比分与十人名单。"
             "当主人问'我这局打得怎么样''现在什么局势''我几个头了'时调用。"
-            "英雄名接口给的是官方全称（如'虚空恐惧'），回答时换成玩家常用的"
-            "简短叫法或外号（如'大虫子'）。"
+            "返回的英雄名已经换成玩家常用的叫法，原样使用，不要换成别的英雄。"
         ),
         parameters={"type": "object", "properties": {}, "required": []},
     )
@@ -1389,12 +1391,12 @@ class NekoLolPlugin(NekoPluginBase):
             "game_time": state.game_time_label,
             "map": state.map_name,
             "mode": state.game_mode,
-            "me": _player_dict(state.me),
+            "me": _player_dict(state.me, self._champion_names),
             "score": state.score_line(),
             # 阵容摘要（排位带分路后缀）。开局就定下，整局不变。
             "roster": self._roster_text or self._build_roster_text(state),
-            "allies": [_player_dict(p) for p in state.allies],
-            "enemies": [_player_dict(p) for p in state.enemies],
+            "allies": [_player_dict(p, self._champion_names) for p in state.allies],
+            "enemies": [_player_dict(p, self._champion_names) for p in state.enemies],
             # 整局留存，不再只给最近 6 条 —— 主人问"开局谁打谁"要能答上。
             "recent_events": [text for _clock, text in self._recent],
         }
@@ -1403,7 +1405,8 @@ class NekoLolPlugin(NekoPluginBase):
         name="lol_player_status",
         description=(
             "查询当前对局里某一名玩家或某个英雄的实时状态（KDA、等级、装备、"
-            "是否阵亡）。参数可以填英雄名（如「虚空恐惧」或 Yasuo）或玩家名，不区分大小写。"
+            "是否阵亡）。参数可以填英雄名（官方全称或常用叫法都行）或玩家名，"
+            "不区分大小写。"
             "当主人问'对面亚索发育怎么样''对面打野几级了'时调用。"
         ),
         parameters={
@@ -1411,7 +1414,7 @@ class NekoLolPlugin(NekoPluginBase):
             "properties": {
                 "who": {
                     "type": "string",
-                    "description": "英雄名（如「虚空恐惧」「诺克萨斯之手」或 Yasuo）或玩家名。",
+                    "description": "英雄名（如「大虫子」「虚空恐惧」或 Yasuo）或玩家名。",
                 },
             },
             "required": ["who"],
@@ -1426,28 +1429,34 @@ class NekoLolPlugin(NekoPluginBase):
             return {"found": False, "hint": "没给查询目标。"}
 
         players = list(state.allies) + list(state.enemies)
+        # 比对时两边都换成别名：模型看到的是「大虫子」，主人也可能说「大虫子」
+        # 或「虚空恐惧」，两种都得能查到。
+        def names_of(player) -> tuple[str, str, str]:
+            return (
+                player.champion.lower(),
+                _localize_champion(player.champion, self._champion_names).lower(),
+                player.name.lower(),
+            )
+
         match = next(
             (
                 p
                 for p in players
-                if p.champion.lower() == needle or p.name.lower() == needle
+                if needle in names_of(p)
             ),
             None,
         )
         if match is None:
-            match = next(
-                (p for p in players if needle in p.champion.lower() or needle in p.name.lower()),
-                None,
+            names = "、".join(
+                _localize_champion(p.champion, self._champion_names) for p in players
             )
-        if match is None:
-            names = "、".join(p.champion for p in players)
             return {"found": False, "hint": f"这一局里没有叫 {who} 的人。场上英雄：{names}"}
 
         side = "我方" if match in state.allies else "敌方"
         return {
             "found": True,
             "side": side,
-            "player": _player_dict(match),
+            "player": _player_dict(match, self._champion_names),
             "is_me": match is state.me,
         }
 
@@ -1829,12 +1838,12 @@ class NekoLolPlugin(NekoPluginBase):
         return Ok(result)
 
 
-def _player_dict(player) -> dict | None:
+def _player_dict(player, champion_names: dict[str, str] | None = None) -> dict | None:
     if player is None:
         return None
     return {
         "name": player.name,
-        "champion": player.champion,
+        "champion": _localize_champion(player.champion, champion_names or {}),
         "team": player.team_label,
         "kda": player.kda,
         "cs": player.cs,

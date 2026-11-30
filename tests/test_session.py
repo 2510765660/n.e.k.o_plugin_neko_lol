@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 import fixtures
 import neko_lol
@@ -1335,7 +1336,9 @@ class TestSessionLifecycle(unittest.IsolatedAsyncioTestCase):
         await h.poll(times=2)
 
         self.assertNotEqual(h.plugin._roster_text, first_roster, "阵容没更新")
-        self.assertIn("暗裔剑魔", h.plugin._roster_text, h.plugin._roster_text)
+        # 阵容走别名表（插件目录自带），「暗裔剑魔」应显示为「剑魔」
+        self.assertIn("剑魔", h.plugin._roster_text, h.plugin._roster_text)
+        self.assertNotIn("暗裔剑魔", h.plugin._roster_text, h.plugin._roster_text)
         # 新局只该有「阵容」+「开局」两条，上一局的人头和击杀必须没了
         self.assertEqual(len(h.plugin._recent), 2,
                          f"旧局播报没清：{list(h.plugin._recent)}")
@@ -2065,6 +2068,70 @@ class TestSupportAssists(unittest.IsolatedAsyncioTestCase):
         await h.poll(times=12, dt=2.0)
         self.assertIn("主人击杀了对面的", h.texts, h.texts)
         self.assertNotIn("主人助攻", h.texts, h.texts)
+
+
+class TestToolChampionNames(unittest.IsolatedAsyncioTestCase):
+    """给模型的查询工具也要输出别名，否则"直出文本"仍是官方全称。
+
+    播报走 cues 的映射，但 ``lol_match_status`` / ``lol_player_status``
+    返回的是 ``_player_dict``，它原先直接给原始 ``championName``。
+    """
+
+    def setUp(self) -> None:
+        self.clock = FakeClock()
+        self._real_time = neko_lol.time
+        neko_lol.time = self.clock  # type: ignore[assignment]
+
+    def tearDown(self) -> None:
+        neko_lol.time = self._real_time  # type: ignore[assignment]
+
+    async def _harness(self) -> Harness:
+        h = Harness(self.clock)
+        await h.start()
+        # 别名表随包发布，正常启动就该加载好；这里再断言一次。
+        h.plugin._champion_names = {"LeeSin": "盲僧", "Zed": "劫"}
+        _start_fresh_game(h)
+        await h.poll(times=1)
+        return h
+
+    async def test_match_status_returns_localized_names(self):
+        h = await self._harness()
+        data = await h.plugin.lol_match_status()
+        enemies = {p["champion"] for p in data["enemies"]}
+        self.assertIn("劫", enemies, data)
+        self.assertNotIn("Zed", enemies, data)
+
+    async def test_player_status_returns_localized_name(self):
+        h = await self._harness()
+        found = await h.plugin.lol_player_status(who="LeeSin")
+        self.assertTrue(found["found"], found)
+        self.assertEqual(found["player"]["champion"], "盲僧")
+
+    async def test_player_status_accepts_alias_or_original(self):
+        """模型看到的和主人说的可能一个是别名、一个是官方全称，都得查得到。"""
+        h = await self._harness()
+        for who in ("盲僧", "LeeSin"):
+            found = await h.plugin.lol_player_status(who=who)
+            self.assertTrue(found["found"], f"{who} 查不到：{found}")
+            self.assertEqual(found["player"]["champion"], "盲僧")
+
+    async def test_player_status_miss_lists_localized_names(self):
+        h = await self._harness()
+        found = await h.plugin.lol_player_status(who="不存在的人")
+        self.assertFalse(found["found"])
+        self.assertIn("盲僧", found["hint"], found["hint"])
+        self.assertNotIn("LeeSin", found["hint"], found["hint"])
+
+    async def test_tool_description_does_not_ask_model_to_rename(self):
+        """工具说明里不能再有"换个叫法"的暗示 —— 和提示语是同一个坑。
+
+        离线测试里 ``llm_tool`` 是空装饰器，拿不到元数据，所以直接查源码。
+        """
+        source = Path(neko_lol.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("简短叫法或外号", source)
+        self.assertNotIn("回答时换成", source)
+        # 改成"原样使用"才算改到位
+        self.assertIn("返回的英雄名已经换成玩家常用的叫法", source)
 
 
 if __name__ == "__main__":
