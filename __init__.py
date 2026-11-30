@@ -1329,14 +1329,30 @@ class NekoLolPlugin(NekoPluginBase):
             allow_http_fallback=self._cfg.allow_http_fallback,
         )
         self._narrator.update_config(self._cfg.to_narrator())
-        # 两张表合并：别名表优先（它管的是国服返回的官方全称）。
+        # 英雄名映射分三层，后者覆盖前者：
+        #   1. 插件目录里自带的 champion_aliases.json（随包发布，所有用户都有）
+        #   2. 用户数据目录里的 champion_aliases.json（自己改的，优先级更高）
+        #   3. 用户数据目录里的 champion_names.json（旧机制，保留兼容）
+        #
+        # 早先只读用户数据目录，所以只有手动放过文件的人才有别名表 ——
+        # 现在把默认表打进包里，装完就生效。
+        builtin = load_name_map(self._builtin_aliases_path())
         aliases = load_name_map(self._resolve_overlay_path(_CHAMPION_ALIASES_FILE))
         names = load_name_map(self._resolve_overlay_path(_CHAMPION_NAMES_FILE))
-        self._champion_names = {**names, **aliases}
-        if aliases or names:
+        self._champion_names = {**builtin, **names, **aliases}
+        if builtin or aliases or names:
             self._log(
-                f"[英雄名] 已加载映射 {len(aliases)} 条别名 / {len(names)} 条覆盖"
+                f"[英雄名] 已加载映射：内置 {len(builtin)} 条 / "
+                f"用户别名 {len(aliases)} 条 / 覆盖 {len(names)} 条"
             )
+
+    def _builtin_aliases_path(self) -> Path:
+        """插件目录里自带的别名表（随包发布）。
+
+        用模块文件位置定位，不依赖宿主的 ``data_path`` —— 那个属性在
+        不同宿主版本里名字不一样，而 ``__file__`` 永远是可靠的。
+        """
+        return Path(__file__).resolve().parent / _CHAMPION_ALIASES_FILE
 
     def _resolve_overlay_path(self, filename: str) -> Path:
         """覆盖表的位置。拿不到 data 目录就退到插件安装目录。"""

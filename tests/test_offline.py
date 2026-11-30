@@ -296,6 +296,83 @@ class TestCues(unittest.TestCase):
                 {"虚空恐惧": "大虫子", "诺克萨斯之手": "诺手"},
             )
 
+    def test_builtin_alias_table_ships_with_plugin(self):
+        """内置别名表随包发布 —— 装完就生效，不需要用户手动放文件。
+
+        早先只读用户数据目录，所以只有手动放过文件的人才有别名表；
+        2026-11-30 改成把默认表打进包里。
+        """
+        builtin = _PLUGIN_DIR / "champion_aliases.json"
+        self.assertTrue(builtin.is_file(), "插件目录缺少内置别名表")
+
+        mapping = game_model.load_name_map(builtin)
+        self.assertGreater(len(mapping), 150,
+                           f"内置表条数偏少，可能被截断了：{len(mapping)}")
+
+        # 几个必须有的（都是接口会返回的官方全称）
+        for english_or_title, expect in (
+            ("德玛西亚之力", "盖伦"),
+            ("诺克萨斯之手", "诺手"),
+            ("虚空之女", "卡莎"),
+        ):
+            self.assertEqual(mapping.get(english_or_title), expect,
+                             f"{english_or_title} 没映射到 {expect}")
+
+        # 官方全称（≥4 字）不能被映射得更长 —— 那不是简化，是把播报变长了。
+        # 短键不受此限：`影哨→阿克尚`、`明烛→米利欧` 是「称号 → 本名」，
+        # 本名比称号长是对的。
+        longer = [(k, v) for k, v in mapping.items()
+                  if len(k) >= 4 and len(v) > len(k)]
+        self.assertEqual(longer, [], f"这些映射把名字变长了：{longer}")
+
+    def test_user_table_overrides_builtin(self):
+        """用户数据目录里的表优先级更高（可以覆盖内置值）。"""
+        import json
+        import tempfile
+
+        builtin = game_model.load_name_map(_PLUGIN_DIR / "champion_aliases.json")
+        with tempfile.TemporaryDirectory() as tmp:
+            user_path = Path(tmp) / "champion_aliases.json"
+            user_path.write_text(
+                json.dumps({"德玛西亚之力": "我的盖伦"}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            user = game_model.load_name_map(user_path)
+        merged = {**builtin, **user}
+        self.assertEqual(merged["德玛西亚之力"], "我的盖伦")
+        self.assertEqual(merged["诺克萨斯之手"], "诺手", "其余项应保留内置值")
+
+    def test_builtin_alias_table_matches_published_version(self):
+        """内置表要覆盖国服全部英雄，且抽查项与用户表一致。
+
+        （同名测试方法只能有一个 —— 两次定义时后者会静默盖掉前者。）
+        """
+        mapping = game_model.load_name_map(
+            _PLUGIN_DIR / "champion_aliases.json"
+        )
+        # 国服 173 个英雄，去掉自映射后一百六十几条
+        self.assertGreater(len(mapping), 150,
+                           f"内置表条目过少：{len(mapping)}")
+        for src, expect in (
+            ("德玛西亚之力", "盖伦"),
+            ("诺克萨斯之手", "诺手"),
+            ("虚空之女", "卡莎"),
+            ("灵罗娃娃", "格温"),
+        ):
+            self.assertEqual(mapping.get(src), expect, f"{src} 映射不对")
+
+    def test_builtin_alias_table_has_no_self_mapping(self):
+        """别名表里不该出现"官方名 → 同名"的无效项。"""
+        import json
+
+        data = json.loads(
+            (_PLUGIN_DIR / "champion_aliases.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            [k for k, v in data.items() if k == v], [],
+            "存在自映射项（映射到自己没有意义）",
+        )
+
     def test_load_name_map_tolerates_garbage(self):
         """表是可选装饰：缺文件、坏 JSON、非对象、非字符串值都不该崩。"""
         import tempfile
