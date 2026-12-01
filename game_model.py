@@ -408,14 +408,15 @@ class MatchState:
         return f"{seconds} 秒"
 
     def _item_line(self) -> str:
-        """装备一行：满 6 件说「六神装」，否则列件数 + 前三件。"""
+        """装备一行：只说核心装备（按价格取前 3 件）。
+
+        不判「六神装」：Live Client API 的 ``items`` 把饰品（价格 0）和
+        药水也混在里面，5 件成型装 + 饰品就是 6 条，按条数判会误报。
+        背包顺序也没有含义，所以这里按价格从高到低取前 3 件，当作核心装备。
+        """
         if self.me is None or not self.me.items:
             return "装备：读不到"
-        count = len(self.me.items)
-        shown = "、".join(self.me.items[:3])
-        if count >= 6:
-            return f"装备：六神装（{shown} …）"
-        return f"装备：{count} 件（{shown}）"
+        return "核心装备：" + "、".join(self.me.items[:3])
 
     def _highlights(self) -> list[str]:
         """本局高光：人头王、助攻王、主人的对位对比。
@@ -544,16 +545,23 @@ def _player_from_raw(raw: dict) -> PlayerStat:
     raw_items = raw.get("items")
     item_list = raw_items if isinstance(raw_items, list) else []
 
-    items: list[str] = []
+    # 按价格从高到低存，后面「核心装备」直接取前几件 —— Live Client API
+    # 的 ``items`` 是背包顺序，饰品和药水混在里面，顺序没有任何含义。
+    entries: list[tuple[float, str]] = []
     item_gold = 0.0
     for item in item_list:
         if not isinstance(item, dict):
             continue
         label = str(item.get("displayName") or "").strip()
         count = max(1, _as_int(item.get("count"), 1))
+        price = _as_float(item.get("price"), 0.0)
         if label:
-            items.append(label if count == 1 else f"{label}x{count}")
-        item_gold += _as_float(item.get("price"), 0.0) * count
+            entries.append(
+                (price, label if count == 1 else f"{label}x{count}")
+            )
+        item_gold += price * count
+    entries.sort(key=lambda entry: entry[0], reverse=True)
+    items = [label for _price, label in entries]
 
     current_gold = _as_float(raw.get("currentGold"), 0.0)
     return PlayerStat(

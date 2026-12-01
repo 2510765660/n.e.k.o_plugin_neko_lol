@@ -950,6 +950,82 @@ class TestCues(unittest.TestCase):
             cue = cues.build_event_cue(event, self.state)
             self.assertNotIn("补刀", cue.text, f"{event['EventName']} 仍带补刀")
 
+    def test_item_line_names_core_items_not_full_build(self):
+        """装备行只说核心装备，不再判「六神装」。
+
+        Live Client API 的 items 把饰品（价格 0）也算一条：5 件成型装 + 饰品
+        就是 6 条，按条数判满装会误报。现在改为按价格取前三件。
+        """
+        players = [
+            _player(
+                "我",
+                "Yasuo",
+                "ORDER",
+                items=[
+                    {"displayName": "监视图腾", "count": 1, "price": 0},
+                    {"displayName": "无尽之刃", "count": 1, "price": 3400},
+                    {"displayName": "狂战士胫甲", "count": 1, "price": 1100},
+                    {"displayName": "幻影之舞", "count": 1, "price": 2600},
+                    {"displayName": "饮血剑", "count": 1, "price": 3400},
+                    {"displayName": "破败王者之刃", "count": 1, "price": 3300},
+                ],
+            )
+        ]
+        state = game_model.MatchState.from_all_game_data(
+            _all_game_data(players=players)
+        )
+        text = state.post_game_text(result="Win")
+        self.assertNotIn("六神装", text)
+        self.assertIn("核心装备：", text)
+        # 取价格最高的三件；饰品（0 金）不能混进来
+        self.assertIn("无尽之刃", text)
+        self.assertIn("饮血剑", text)
+        self.assertIn("破败王者之刃", text)
+        self.assertNotIn("监视图腾", text)
+        self.assertNotIn("狂战士胫甲", text)
+        self.assertNotIn("幻影之舞", text)
+
+    def test_item_line_fewer_than_three_items(self):
+        players = [
+            _player(
+                "我",
+                "Yasuo",
+                "ORDER",
+                items=[{"displayName": "无尽之刃", "count": 1, "price": 3400}],
+            )
+        ]
+        state = game_model.MatchState.from_all_game_data(
+            _all_game_data(players=players)
+        )
+        self.assertIn("核心装备：无尽之刃", state.post_game_text())
+
+    def test_item_line_empty_still_says_unreadable(self):
+        players = [_player("我", "Yasuo", "ORDER", items=[])]
+        state = game_model.MatchState.from_all_game_data(
+            _all_game_data(players=players)
+        )
+        self.assertIn("装备：读不到", state.post_game_text())
+
+    def test_items_sorted_by_price_for_core_selection(self):
+        """背包顺序没有含义，items 按价格从高到低存，核心装备才取得到大件。"""
+        players = [
+            _player(
+                "我",
+                "Yasuo",
+                "ORDER",
+                items=[
+                    {"displayName": "生命药水", "count": 2, "price": 50},
+                    {"displayName": "无尽之刃", "count": 1, "price": 3400},
+                    {"displayName": "速度之靴", "count": 1, "price": 300},
+                ],
+            )
+        ]
+        state = game_model.MatchState.from_all_game_data(
+            _all_game_data(players=players)
+        )
+        self.assertEqual(state.me.items[0], "无尽之刃")
+        self.assertEqual(state.me.items[1], "速度之靴")
+
     def test_score_line_has_no_turret_count(self):
         """比分只讲人头，不带塔数（2026-11-28 用户指定）。"""
         state = game_model.MatchState.from_all_game_data(_all_game_data())
