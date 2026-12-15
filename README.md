@@ -585,8 +585,8 @@ merge_max_items = 6
 stats_cooldown_seconds = 60.0
 
 # ── 节奏 ─────────────────────────────────────────────────────
-# 在局内的轮询间隔（秒）
-poll_interval_seconds = 2.0
+# 在局内的轮询间隔（秒）。默认 4 秒：2 秒的固定节拍容易触发 ACE 扫盘
+poll_interval_seconds = 4.0
 # 不在局内时的轮询间隔。局外每次探测都是白跑，所以默认降频到 5 秒
 idle_poll_interval_seconds = 5.0
 # 摘要：对局第 15 分钟首播，之后每 5 分钟一次（按对局时间，不是墙钟）

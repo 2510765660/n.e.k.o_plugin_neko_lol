@@ -2538,7 +2538,8 @@ class TestConfig(unittest.TestCase):
     def test_defaults_when_section_missing(self):
         cfg = PluginConfig.from_raw(None)
         self.assertTrue(cfg.enabled)
-        self.assertEqual(cfg.poll_interval, 2.0)
+        # 默认 4 秒:2 秒的固定节拍容易触发 ACE 扫盘
+        self.assertEqual(cfg.poll_interval, 4.0)
 
     def test_partial_section_keeps_other_defaults(self):
         cfg = PluginConfig.from_raw({"dry_run": True})
@@ -2554,7 +2555,7 @@ class TestConfig(unittest.TestCase):
 
     def test_garbage_types_fall_back(self):
         cfg = PluginConfig.from_raw({"poll_interval_seconds": "abc", "window_seconds": "x"})
-        self.assertEqual(cfg.poll_interval, 2.0)
+        self.assertEqual(cfg.poll_interval, 4.0)
         self.assertEqual(cfg.window_seconds, 10.0)
 
     def test_fallback_defaults_match_dataclass(self):

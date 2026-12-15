@@ -144,8 +144,10 @@ class PluginConfig:
     # 真正在对局中时响应是毫秒级，5 秒不会误伤。
     http_timeout: float = 5.0
 
-    # 在局内时的轮询间隔。
-    poll_interval: float = 2.0
+    # 在局内时的轮询间隔。默认 4 秒：2 秒的固定节拍在安全驱动（ACE）眼里
+    # 很像外挂在轮询游戏进程，实测会频繁触发扫盘。4 秒仍远小于 10 秒的
+    # 合并窗口，击杀播报的延迟感知不到。
+    poll_interval: float = 4.0
     # 不在局内时的轮询间隔。没在打游戏时每次探测都要走完 https→http
     # 两次失败（在受安全软件影响的机器上约 4 秒），所以空闲时降频。
     # 进游戏有加载画面兜底，晚发现几秒用户完全无感。
@@ -295,7 +297,7 @@ class PluginConfig:
             base_url=_str(raw.get("base_url"), DEFAULT_BASE_URL),
             allow_http_fallback=_bool(raw.get("allow_http_fallback"), True),
             http_timeout=max(0.5, _float(raw.get("http_timeout_seconds"), 5.0)),
-            poll_interval=max(2.0, _float(raw.get("poll_interval_seconds"), 2.0)),
+            poll_interval=max(2.0, _float(raw.get("poll_interval_seconds"), 4.0)),
             idle_poll_interval=max(
                 2.0, _float(raw.get("idle_poll_interval_seconds"), 5.0)
             ),

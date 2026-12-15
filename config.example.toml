@@ -24,7 +24,8 @@ http_timeout_seconds = 5.0
 
 # ── 节奏 ─────────────────────────────────────────────────────────
 # 在局内的轮询间隔，最小 2 秒（受定时器粒度限制）。
-poll_interval_seconds = 2.0
+# 默认 4 秒：2 秒的固定节拍容易触发 ACE 扫盘；4 秒仍远小于合并窗口。
+poll_interval_seconds = 4.0
 # 不在局内的轮询间隔。局外每次探测都要白跑两次连接，所以降频。
 idle_poll_interval_seconds = 5.0
 summary_first_at_seconds = 900.0

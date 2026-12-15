@@ -436,15 +436,22 @@ class TestSessionLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertIn("LeeSin", h.texts, f"一血之后的击杀被误伤：{h.texts}")
 
     async def test_double_kill_merged_into_one_announcement(self):
-        """同一轮里的两个人头合成一条，不是刷两条。"""
-        h = await self._harness()
+        """同一轮里的两个人头合成一条，不是刷两条。
+
+        ``normal_gap`` 调到很大，让两条都进合并窗口 —— 这条用例要验的是
+        "同一窗口内合并"，而不是"常规档之间要留间隔"（那个另有用例）。
+        早先靠 2 秒轮询恰好撞上 3 秒的 normal_gap 才让两条都进了窗口，
+        轮询默认改成 4 秒后就撞不上了。
+        """
+        h = await self._harness({"normal_gap_seconds": 1000})
         _start_fresh_game(h)
         await h.poll(times=1)
 
         h.client.events.append(fixtures.kill_event(1, "我", "敌人A"))
         h.client.events.append(fixtures.kill_event(2, "我", "敌人B"))
         h.client.data = fixtures.make_all_game_data(game_time=40.0)
-        await h.poll(times=20, dt=2.0)
+        await h.poll(times=2, dt=4.0)   # 第一拍被间隔挡掉，第二拍取数
+        await h.settle()                # 推过合并窗口（10 秒）
 
         # 用「击杀了对面的 X」这种真实措辞找，不要用裸英雄名：
         # 提示语的固定尾巴里就有 Zed 当举例，裸名字会误命中。
@@ -671,9 +678,9 @@ class TestSessionLifecycle(unittest.IsolatedAsyncioTestCase):
             return await orig()
 
         h.client.snapshot = counting
-        await h.poll(times=10, dt=2.0)  # 20 秒
+        await h.poll(times=10, dt=4.0)  # 40 秒
 
-        # 2 秒间隔 → 大约 10 次
+        # 默认 4 秒间隔 → 大约 10 次
         self.assertGreaterEqual(len(calls), 8, f"局内只轮询了 {len(calls)} 次")
 
     async def test_overlapping_polls_are_skipped(self):
@@ -953,7 +960,8 @@ class TestSessionLifecycle(unittest.IsolatedAsyncioTestCase):
             h.client.events.append(fixtures.kill_event(eid, "我", f"敌人{(i % 3) + 1}"))
             eid += 1
             h.client.data = fixtures.make_all_game_data(game_time=30 + i * 3)
-            await h.poll(times=1, dt=3.0)
+            # 轮询间隔 4 秒：2 秒一跳的话这一拍会被跳过
+            await h.poll(times=1, dt=4.0)
 
         self.assertEqual(h.plugin._my_streak, 8, "连杀没累加")
         self.assertIn("超神", h.texts, f"没播超神：{h.texts}")
@@ -965,7 +973,7 @@ class TestSessionLifecycle(unittest.IsolatedAsyncioTestCase):
         # 死一次 → 清零
         h.client.events.append(fixtures.kill_event(eid, "敌人A", "我"))
         h.client.data = fixtures.make_all_game_data(game_time=100)
-        await h.poll(times=1, dt=3.0)
+        await h.poll(times=1, dt=4.0)
         self.assertEqual(h.plugin._my_streak, 0, "死亡后连杀没清零")
 
         # 再杀一个 → 从 1 开始，不该是超神
@@ -1437,7 +1445,8 @@ class TestSessionLifecycle(unittest.IsolatedAsyncioTestCase):
                 )
                 eid += 1
                 h.client.data = fixtures.make_all_game_data(game_time=base_time + i)
-                await h.poll(times=1, dt=0.2)
+                # 轮询间隔 4 秒：0.2 秒一跳全被节流，一波都进不来
+                await h.poll(times=1, dt=4.0)
             if wave == 0:
                 first = summaries()
                 self.assertGreaterEqual(first, 1, f"第一波没触发：{h.texts}")
@@ -1614,7 +1623,7 @@ class TestSessionLifecycle(unittest.IsolatedAsyncioTestCase):
                 fixtures.simple_event(10 + i, name, KillerName="我", **extra)
             )
             h.client.data = fixtures.make_all_game_data(game_time=60 + i * 3)
-            await h.poll(times=1, dt=2.0)
+            await h.poll(times=1, dt=4.0)
 
         self.assertEqual(h.plugin._narrator.queue_depth, 2, "事件没进窗口")
         base = len(h.pushed)
@@ -1906,12 +1915,13 @@ class TestSessionLifecycle(unittest.IsolatedAsyncioTestCase):
             fixtures.simple_event(1, "TurretKilled", KillerName="我",
                                   TurretKilled="Turret_TChaos_L2_P3_1_0")
         )
+        # 用不足一个轮询间隔的推进，只做一次取数，< 合并窗口（60 秒）
         h.client.data = fixtures.make_all_game_data(game_time=60.0)
-        await h.poll(times=1, dt=2.0)
+        await h.poll(times=2, dt=4.0)
         self.assertNotIn("外塔", h.texts, "窗口没结束却提前播了")
 
         h.client.in_game = False
-        await h.poll(times=6, dt=2.0)
+        await h.poll(times=6, dt=4.0)
         self.assertIn("外塔", h.texts, f"对局结束时窗口内容被丢了：{h.texts}")
 
     # ── 通道契约 ────────────────────────────────────────────────

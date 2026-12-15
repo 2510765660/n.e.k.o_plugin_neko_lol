@@ -149,11 +149,11 @@
             "en": "Polling interval in game (seconds)"
           },
           "x-description-i18n": {
-            "zh-CN": "在打游戏时的探测间隔，最小 2 秒（受定时器粒度限制）。",
-            "zh-TW": "在玩遊戲時的探測間隔，最小 2 秒（受計時器粒度限制）。",
-            "en": "How often to poll during a match. Minimum 2 seconds, limited by the timer tick."
+            "zh-CN": "在打游戏时的探测间隔，最小 2 秒（受定时器粒度限制）。默认 4 秒，调小容易触发 ACE 扫盘。",
+            "zh-TW": "在玩遊戲時的探測間隔，最小 2 秒（受計時器粒度限制）。預設 4 秒，調小容易觸發 ACE 掃盤。",
+            "en": "How often to poll during a match. Minimum 2 seconds, limited by the timer tick. Default 4; lower values are more likely to trigger ACE scans."
           },
-          "default": 2.0,
+          "default": 4.0,
           "minimum": 2.0
         },
         "idle_poll_interval_seconds": {
