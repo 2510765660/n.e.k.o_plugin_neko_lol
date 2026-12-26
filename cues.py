@@ -807,7 +807,7 @@ def build_post_game_cue(
         meta={"kind": "game_end", "result": str(result or "").strip()},
         tier=TIER_CRITICAL,
         body=(
-            f"{summary}，战绩 {state.me.kda}。"
+            f"{summary}，主人 {state.me.kda_labelled}。"
             if state.me
             else f"{summary}。"
         ),

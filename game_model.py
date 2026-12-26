@@ -93,6 +93,18 @@ class PlayerStat:
         return f"{self.kills}—{self.deaths}—{self.assists}"
 
     @property
+    def kda_labelled(self) -> str:
+        """带名字的战绩。给模型看的文本一律用它。
+
+        光给 "12—4—7" 加一句"顺序是击杀—死亡—助攻"，模型仍会把第二、
+        第三个数搞混（实测：总结里把 4 死亡说成助攻）。数字旁边直接写
+        上名字，就没有要"记顺序"的地方了。
+        """
+        return (
+            f"{self.kills} 击杀、{self.deaths} 死亡、{self.assists} 助攻"
+        )
+
+    @property
     def kda_ratio(self) -> float:
         """(K+A)/D，0 死亡时按死亡数 1 计算，避免除零。"""
         return (self.kills + self.assists) / max(1, self.deaths)
@@ -106,7 +118,7 @@ class PlayerStat:
         """
         parts = [
             f"{self.champion}",
-            f"{self.kda}",
+            self.kda_labelled,
             f"{self.level} 级",
         ]
         # 刻意**不带**阵亡状态和复活倒计时：那是屏幕上的东西，
@@ -443,8 +455,8 @@ class MatchState:
         opponent = self.lane_opponent()
         if self.me is not None and opponent is not None:
             lines.append(
-                f"主人对位：{self.me.champion} {self.me.kda} 对 "
-                f"{opponent.champion} {opponent.kda}"
+                f"主人对位：{self.me.champion} {self.me.kda_labelled}，"
+                f"对面 {opponent.champion} {opponent.kda_labelled}"
             )
         return lines
 

@@ -246,6 +246,11 @@ class NekoLolPlugin(NekoPluginBase):
         # 同一局内 gameTime 只增不减，倒流即换局。
         self._last_game_time: float | None = None
         self._last_poll_at = 0.0
+        # 本拍某条击杀触发了里程碑而被顶掉；里程碑随后要用关键档立刻播。
+        self._milestone_superseded_kill = False
+        # 本拍已 check 出来的里程碑（check 会消费"已播"标记，只能查一次）。
+        self._milestones_due: list = []
+        self._milestones_checked_this_poll = False
         self._last_summary_at = 0.0
         # 上一次小结时的**对局时间**（秒）。按它推算下一次，避免墙钟漂移。
         self._last_summary_game_time: float = 0.0
@@ -380,6 +385,11 @@ class NekoLolPlugin(NekoPluginBase):
         # 同一局的延续"。提前赋值会让它每次都以为在延续，新局永不回放。
         self._last_game_time = state.game_time
 
+        # 每拍重置：本拍某条击杀是否被里程碑顶掉（里程碑随后要用关键档）。
+        self._milestone_superseded_kill = False
+        # 里程碑检查每拍只做一次（check 会消费"已播"标记）：击杀处理里
+        # 先查一次决定要不要顶掉击杀；没有事件的拍在尾部再补查。
+        self._milestones_checked_this_poll = False
         self._process_events(events, state, now)
 
         # 别人的三杀以上：攒够 settle 秒再播，一波连杀只播最高那条。
@@ -395,8 +405,19 @@ class NekoLolPlugin(NekoPluginBase):
 
         # 分路里程碑：按当前快照判断有没有跨过阶段性门槛。
         # 只播一次的那几种靠 milestones 自带的 said 集合去重。
+        #
+        # 里程碑若由本拍那次击杀触发（"对位单杀三次"），那条击杀播报已经
+        # 在 _handle_champion_kill 里被顶掉了 —— 见 _milestone_superseded_kill。
         if is_announced("milestone", self._cfg.announce):
-            for m in self._milestones.check(state):
+            # 击杀处理里已经 check 过就复用（它消费了"已播"标记）；
+            # 本拍没有事件（或没有击杀）时在这里补查 —— 像 ADC 补刀领先
+            # 这类里程碑不需要新事件也能跨过阈值，漏查就永远不播了。
+            if not self._milestones_checked_this_poll:
+                self._milestones_due.extend(self._milestones.check(state))
+                self._milestones_checked_this_poll = True
+            milestones_due = self._milestones_due
+            self._milestones_due = []
+            for m in milestones_due:
                 cue = Cue(
                     key="milestone",
                     text=f"（主人正在玩英雄联盟。{m.text}{_SPEAK_INSTRUCTION}）",
@@ -411,10 +432,15 @@ class NekoLolPlugin(NekoPluginBase):
                     mergeable=False,
                 )
                 self._record_recent(state, cue)
-                self._narrator.submit(cue, now)
+                # 顶掉过本拍击杀时用关键档，确保它立刻说、不和别的合并。
+                if self._milestone_superseded_kill:
+                    self._narrator.submit(cue, now, force=True)
+                else:
+                    self._narrator.submit(cue, now)
+            if self._milestone_superseded_kill:
+                self._milestone_superseded_kill = False
 
         # 这一波安静下来了就把尾部汇总补上（没有就返回 None）。
-
         self._maybe_summary(state, now)
 
         self._narrator.flush(now)
@@ -826,6 +852,22 @@ class NekoLolPlugin(NekoPluginBase):
         else:
             key = "champion_kill"
         if not is_announced(key, self._cfg.announce):
+            return
+
+        # 里程碑顶掉本人头：只有"由击杀触发的"里程碑才顶掉（上单的
+        # 对位单杀三次 —— 第 3 次击杀既触发里程碑、又是那条被播的击杀）。
+        # 其余里程碑（打野队总人头、辅助助攻数等）是累计值跨阈值，和刚发生
+        # 的这次击杀不是同一件事，照常两条都播。用户 2026-12-26 指定。
+        # check 只能调一次（它会消费"已播"标记），结果留给轮询尾部复用。
+        milestone = self._milestones.check(state)
+        self._milestones_checked_this_poll = True
+        if milestone:
+            self._milestones_due.extend(milestone)
+        if milestone and kind == "my_kill" and any(m.from_kill for m in milestone):
+            self._milestone_superseded_kill = True
+            self._log(
+                f"[播报] 里程碑顶掉同拍击杀播报（{milestone[0].key}）"
+            )
             return
 
         body = _normalize_body(f"{fragment}{streak_note}")
@@ -1845,7 +1887,11 @@ def _player_dict(player, champion_names: dict[str, str] | None = None) -> dict |
         "name": player.name,
         "champion": _localize_champion(player.champion, champion_names or {}),
         "team": player.team_label,
-        "kda": player.kda,
+        # 拆成三个带名字的字段，别让模型从 "4—7—12" 里自己猜顺序
+        "kills": player.kills,
+        "deaths": player.deaths,
+        "assists": player.assists,
+        "kda": player.kda_labelled,
         "cs": player.cs,
         "level": player.level,
         "estimated_gold": int(round(player.estimated_gold)),

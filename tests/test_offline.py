@@ -86,7 +86,7 @@ class TestGameModel(unittest.TestCase):
         state = game_model.MatchState.from_all_game_data(_all_game_data())
         self.assertIsNotNone(state.me)
         self.assertEqual(state.me.champion, "Yasuo")
-        self.assertEqual(state.me.kda, "3—1—2")
+        self.assertEqual(state.me.kda_labelled, "3 击杀、1 死亡、2 助攻")
         self.assertEqual(state.me.cs, 120)
         self.assertEqual(state.map_name, "召唤师峡谷")
         self.assertEqual(state.game_mode, "经典")
@@ -929,6 +929,8 @@ class TestCues(unittest.TestCase):
     def test_kda_uses_dash_not_slash(self):
         """战绩用 3—1—2，不用斜杠 —— 斜杠串容易被读成分数或日期。"""
         self.assertEqual(self.state.me.kda, "3—1—2")
+        # 给模型看的文本用带名字的版本：数字旁边直接写清楚，模型不用记顺序
+        self.assertEqual(self.state.me.kda_labelled, "3 击杀、1 死亡、2 助攻")
         # 比分行不再用三段式 —— 只看击杀数，避免模型把"阵亡"当击杀读。
         self.assertNotIn("—", self.state.score_line())
         self.assertNotIn("/", self.state.me.kda)
@@ -1025,6 +1027,46 @@ class TestCues(unittest.TestCase):
         )
         self.assertEqual(state.me.items[0], "无尽之刃")
         self.assertEqual(state.me.items[1], "速度之靴")
+
+    def test_post_game_kda_is_labelled_not_positional(self):
+        """赛后总结里的战绩必须带名字，不能只给 "12—4—7" 让模型自己记顺序。
+
+        2026-12-26 实测：只给 "12—4—7" 加一句"顺序是击杀—死亡—助攻"，
+        模型仍会把阵亡数和助攻数说反。
+        """
+        players = [
+            _player("我", "Yasuo", "ORDER", kills=12, deaths=4, assists=7),
+            _player("敌人A", "Zed", "CHAOS", kills=6, deaths=9, assists=5),
+        ]
+        # trust_lane_order=True 才能出现「主人对位」那行（排位/灵活排位）
+        state = game_model.MatchState.from_all_game_data(
+            _all_game_data(players=players, game_time=1523),
+            trust_lane_order=True,
+        )
+        cue = cues.build_post_game_cue(state, result="Win")
+        self.assertIn("12 击杀、4 死亡、7 助攻", cue.text)
+        # 不再出现裸露的三段式
+        self.assertNotIn("12—4—7", cue.text)
+        # 播报记录（body）也带名字
+        self.assertIn("12 击杀、4 死亡、7 助攻", cue.body)
+        # 对位行同样带名字
+        self.assertIn("主人对位", cue.text, cue.text)
+        self.assertIn("6 击杀、9 死亡、5 助攻", cue.text, cue.text)
+        self.assertNotIn("6—9—5", cue.text, cue.text)
+
+    def test_player_dict_exposes_kda_components(self):
+        """LLM 工具返回 K/D/A 三个独立字段，不再只给一个三段式字符串。"""
+        import neko_lol
+
+        player = game_model.PlayerStat(
+            name="我", champion="Yasuo", team="ORDER",
+            kills=4, deaths=7, assists=12,
+        )
+        data = neko_lol._player_dict(player)
+        self.assertEqual(data["kills"], 4)
+        self.assertEqual(data["deaths"], 7)
+        self.assertEqual(data["assists"], 12)
+        self.assertEqual(data["kda"], "4 击杀、7 死亡、12 助攻")
 
     def test_score_line_has_no_turret_count(self):
         """比分只讲人头，不带塔数（2026-11-28 用户指定）。"""
@@ -1149,7 +1191,7 @@ class TestCues(unittest.TestCase):
             {"EventName": "ChampionKill", "KillerName": "我", "VictimName": "敌人A"},
             self.state,
         )
-        self.assertIn("3—1—2", cue.text)
+        self.assertIn("3 击杀、1 死亡、2 助攻", cue.text)
         self.assertIn("击杀—死亡—助攻", cue.text, f"缺格式说明：{cue.text}")
         # 必须明确要求把横线念成"杠"，否则模型会念成"三到一""三减一"。
         self.assertIn("念成「杠」", cue.text, f"没要求读成杠：{cue.text}")

@@ -2080,12 +2080,146 @@ class TestSupportAssists(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("主人助攻", h.texts, h.texts)
 
 
-class TestToolChampionNames(unittest.IsolatedAsyncioTestCase):
-    """给模型的查询工具也要输出别名，否则"直出文本"仍是官方全称。
+class TestMilestoneSupersedesKill(unittest.IsolatedAsyncioTestCase):
+    """里程碑由某次击杀触发时，只播里程碑、不播那条击杀。
 
-    播报走 cues 的映射，但 ``lol_match_status`` / ``lol_player_status``
-    返回的是 ``_player_dict``，它原先直接给原始 ``championName``。
+    用户指定（2026-12-26）：里程碑"对位单杀三次"是被第 3 次击杀触发的，
+    那条击杀播报（"主人击杀了对面的 X"）和里程碑说的是同一件事 ——
+    两条一起出太吵，应该用里程碑顶掉击杀，只发一条。
+
+    实测（11-14 ~ 12-24 日志）：29 次里程碑有 28 次和击杀同秒发出。
     """
+
+    def setUp(self) -> None:
+        self.clock = FakeClock()
+        self._real_time = neko_lol.time
+        neko_lol.time = self.clock  # type: ignore[assignment]
+
+    def tearDown(self) -> None:
+        neko_lol.time = self._real_time  # type: ignore[assignment]
+
+    def _roster(self) -> list:
+        names = ["青钢影", "盲僧", "诡术妖姬", "皮城女警", "唤潮鲛姬"]
+        enemy_names = ["诺手", "赵信", "劫", "薇恩", "安妮"]
+        me = fixtures.make_player("我", "青钢影", "ORDER", level=11)
+        allies = [me] + [fixtures.make_player(n, n, "ORDER") for n in names[1:]]
+        enemies = [fixtures.make_player(n, n, "CHAOS") for n in enemy_names]
+        return allies + enemies
+
+    async def _run_three_solo_kills(self, h):
+        roster = self._roster()
+        h.client.data = fixtures.make_all_game_data(game_time=5.0, players=roster)
+        h.client.events = [fixtures.simple_event(0, "GameStart")]
+        for _ in range(3):
+            await h.poll(times=1, dt=4.0)
+
+        eid = 10
+        for _ in range(3):
+            h.client.events.append(fixtures.kill_event(eid, "我", "诺手", at=30.0))
+            eid += 1
+            h.client.data = fixtures.make_all_game_data(game_time=30.0, players=roster)
+            await h.poll(times=1, dt=4.0)
+        for _ in range(3):
+            await h.poll(times=1, dt=4.0)
+
+    async def test_third_solo_kill_is_superseded_by_milestone(self):
+        """第 3 次单杀只发里程碑，不再发那条击杀播报。"""
+        h = Harness(self.clock, {"window_seconds": 1})
+        await h.start()
+        await self._run_three_solo_kills(h)
+
+        ms = h.pushes_containing("打穿了")
+        self.assertEqual(len(ms), 1, f"里程碑应该恰好一条：{h.texts}")
+        # 三次单杀里只有前两次有击杀播报
+        self.assertEqual(h.count("击杀了对面的 诺手"), 2,
+                         f"第 3 次击杀应被里程碑顶掉：{h.texts}")
+        # 被顶掉的不在 _recent 里（"刚才发生了什么"也不该重复）
+        self.assertEqual(
+            sum(1 for _t, x in h.plugin._recent if "击杀了对面的 诺手" in x), 2)
+
+    async def test_milestone_said_immediately_when_it_supersedes(self):
+        """顶掉击杀的里程碑要立刻出声（关键档），不拖到窗口。"""
+        h = Harness(self.clock, {"window_seconds": 1})
+        await h.start()
+        pushes: list[tuple[float, str]] = []
+        inner = h.plugin.push_message
+
+        def recording(**kw):
+            pushes.append((h.clock.now, kw["parts"][0]["text"]))
+            return inner(**kw)
+
+        h.plugin.push_message = recording
+        await self._run_three_solo_kills(h)
+
+        ms = [(t, x) for t, x in pushes if "打穿了" in x]
+        kills = [(t, x) for t, x in pushes if "击杀了对面的" in x]
+        self.assertTrue(ms)
+        self.assertEqual(len(kills), 2)
+        # 里程碑的时间不应和最后一条击杀相同（前两条已发完，第 3 条被顶掉）
+        self.assertNotEqual(ms[-1][0], kills[-1][0],
+                            f"里程碑和击杀同一时刻：{pushes}")
+
+    async def test_second_solo_kill_still_announced(self):
+        """第 1、2 次单杀照常播（里程碑还没触发）。"""
+        h = Harness(self.clock, {"window_seconds": 1})
+        await h.start()
+        roster = self._roster()
+        h.client.data = fixtures.make_all_game_data(game_time=5.0, players=roster)
+        h.client.events = [fixtures.simple_event(0, "GameStart")]
+        for _ in range(3):
+            await h.poll(times=1, dt=4.0)
+
+        for eid in (10, 11):
+            h.client.events.append(fixtures.kill_event(eid, "我", "诺手", at=30.0))
+            h.client.data = fixtures.make_all_game_data(game_time=30.0, players=roster)
+            await h.poll(times=1, dt=4.0)
+        for _ in range(3):
+            await h.poll(times=1, dt=4.0)
+
+        self.assertEqual(h.count("击杀了对面的 诺手"), 2, h.texts)
+        self.assertNotIn("打穿了", h.texts)
+
+    async def test_only_kill_triggered_milestone_supersedes(self):
+        """非击杀触发的里程碑（打野队总人头）不顶掉击杀，两条都播。
+
+        用户 2026-12-26 指定：只有由击杀触发的里程碑（上单"对位单杀三次"）
+        才顶掉击杀。打野里程碑是全队人头到了 11（主人参与 ≥60%），触发它的
+        那次击杀本身该照常播。
+        """
+        h = Harness(self.clock, {"window_seconds": 1})
+        await h.start()
+        # 打野位（同队第 2 位），全队已 11 杀、主人参与 8 个 —— check 会立刻
+        # 触发打野里程碑，但它是累计值跨阈值，不是这次击杀触发的
+        # 同队数组顺序 = 分路顺序：第 2 位是打野
+        allies = [
+            fixtures.make_player("队友A", "诡术妖姬", "ORDER", kills=3, assists=0),
+            fixtures.make_player("我", "盲僧", "ORDER", kills=4, assists=4),
+            fixtures.make_player("队友B", "皮城女警", "ORDER", kills=3, assists=0),
+            fixtures.make_player("队友C", "唤潮鲛姬", "ORDER", kills=1, assists=0),
+            fixtures.make_player("队友D", "青钢影", "ORDER", kills=0, assists=0),
+        ]
+        enemies = [
+            fixtures.make_player(f"敌{i}", f"英{i}", "CHAOS") for i in range(5)
+        ]
+        roster = allies + enemies
+        h.client.data = fixtures.make_all_game_data(game_time=5.0, players=roster)
+        h.client.events = [fixtures.simple_event(0, "GameStart")]
+        for _ in range(3):
+            await h.poll(times=1, dt=4.0)
+
+        # 一次主人击杀（第 12 个人头）
+        h.client.events.append(fixtures.kill_event(10, "我", "敌0", at=30.0))
+        h.client.data = fixtures.make_all_game_data(game_time=30.0, players=roster)
+        await h.poll(times=1, dt=4.0)
+        for _ in range(3):
+            await h.poll(times=1, dt=4.0)
+
+        # 击杀照常播（没被顶掉）
+        self.assertEqual(h.count("击杀了对面的 英0"), 1,
+                         f"非击杀触发里程碑不该顶掉击杀：{h.texts}")
+
+
+class TestToolChampionNames(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self) -> None:
         self.clock = FakeClock()

@@ -34,6 +34,11 @@ class MilestoneCue:
     text: str
     # 同一个 key 一局只播一次（除非规则自己用 ``times`` 允许重复）。
     times: int = 1
+    # 这条里程碑是不是"由某次击杀触发"的 —— 只有它才该顶掉同拍击杀播报。
+    # 上单的"对位单杀三次"属于：第 3 次击杀既触发里程碑、又是那条被播的
+    # 击杀。打野/中单/ADC/辅助的里程碑由累计值跨过阈值触发，和"刚发生的
+    # 那次击杀"不是同一件事，不该吞掉击杀播报。
+    from_kill: bool = False
 
 
 @dataclass
@@ -198,6 +203,8 @@ class LaneMilestones:
         return MilestoneCue(
             key="milestone_top",
             text=f"主人上路打穿了，{opponent} 已经被单杀三次。",
+            # 由第 3 次对位单杀触发 —— 那次击杀的播报让位给它。
+            from_kill=True,
         )
 
     def _check_jungle(self, state: MatchState) -> MilestoneCue | None:
