@@ -2080,6 +2080,94 @@ class TestSupportAssists(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("主人助攻", h.texts, h.texts)
 
 
+class TestGameEndFastPath(unittest.IsolatedAsyncioTestCase):
+    """投降/结束时的播报要快，而且只出**一条**。
+
+    用户 2026-12-27 反馈：投降局等太久才听到"这局结束了"。原因是
+    _on_data_missing 先 force_flush 把窗口里的塔/兵营单独发一轮，再发总结。
+    现在把窗口内容直接并进总结，只出一条。
+    """
+
+    def setUp(self) -> None:
+        self.clock = FakeClock()
+        self._real_time = neko_lol.time
+        neko_lol.time = self.clock  # type: ignore[assignment]
+
+    def tearDown(self) -> None:
+        neko_lol.time = self._real_time  # type: ignore[assignment]
+
+    async def test_surrender_posts_single_summary_with_pending_merged(self):
+        # 长宽限只用于"没收到 GameEnd"的等待，这里 4 秒足够观察
+        h = Harness(self.clock, {"game_over_grace_seconds": 4, "window_seconds": 60})
+        await h.start()
+        _start_fresh_game(h)
+        await h.poll(times=2, dt=4.0)
+
+        # 一座塔进窗口（60 秒窗口，不会先自己发出去）
+        h.client.events.append(
+            fixtures.simple_event(1, "TurretKilled", KillerName="我",
+                                  TurretKilled="Turret_TChaos_L2_P3_1_0")
+        )
+        h.client.data = fixtures.make_all_game_data(game_time=600.0)
+        await h.poll(times=1, dt=4.0)
+
+        base = len(h.pushed)
+        # 投降：没有 GameEnd，数据直接消失
+        h.client.in_game = False
+        await h.poll(times=8, dt=4.0)
+
+        after = h.pushed[base:]
+        self.assertEqual(len(after), 1,
+                         f"结束时只该出一条总结：{[p['parts'][0]['text'][:40] for p in after]}")
+        text = after[0]["parts"][0]["text"]
+        self.assertIn("对局结束", text)
+        # 塔没丢：被并进总结那一格里
+        self.assertIn("外塔", text, f"窗口内容丢了：{text}")
+
+    async def test_aram_waits_shorter_for_game_end(self):
+        """大乱斗等 GameEnd 的上限比峡谷短（配置不同、结束更快）。"""
+        from neko_lol import PluginConfig
+
+        cfg = PluginConfig.from_raw({})
+        self.assertLess(cfg.aram_end_wait, cfg.game_end_wait,
+                        "大乱斗的等待上限应短于峡谷")
+        self.assertEqual(cfg.game_end_wait, 28.0)
+        self.assertEqual(cfg.aram_end_wait, 15.0)
+
+    async def test_aram_surrenders_end_sooner_than_sr(self):
+        """同样没有 GameEnd，大乱斗比峡谷更早判定结束。"""
+        clock = self.clock
+
+        async def elapsed_until_end(game_data_kwargs: dict) -> float:
+            # Harness 默认把 game_end_wait 设成 0（大多数用例不想等）；
+            # 这条用例要验的正是"等 GameEnd"的时长，所以显式打开。
+            h = Harness(clock, {"game_over_grace_seconds": 4, "game_end_wait_seconds": 28.0})
+            await h.start()
+            # 打满 15 分钟的"正常局"：不会被空局规则跳过
+            h.client.data = fixtures.make_all_game_data(
+                game_time=900.0,
+                players=[
+                    fixtures.make_player("我", "Yasuo", "ORDER", kills=5, assists=3),
+                    fixtures.make_player("敌人A", "Zed", "CHAOS"),
+                ],
+                **game_data_kwargs,
+            )
+            h.client.events = [fixtures.simple_event(0, "GameStart")]
+            await h.poll(times=2, dt=4.0)
+            start = clock.now
+            h.client.in_game = False
+            # 等"结束播报"出现或对局状态清掉都算结束
+            for _ in range(40):
+                await h.poll(times=1, dt=2.0)
+                if not h.plugin._in_game or h.pushed:
+                    return clock.now - start
+            return float("inf")
+
+        sr = await elapsed_until_end({})
+        aram = await elapsed_until_end({"map_number": 12})
+        self.assertLess(aram, sr, f"大乱斗({aram}) 应比峡谷({sr}) 早结束")
+
+
 class TestMilestoneSupersedesKill(unittest.IsolatedAsyncioTestCase):
     """里程碑由某次击杀触发时，只播里程碑、不播那条击杀。
 

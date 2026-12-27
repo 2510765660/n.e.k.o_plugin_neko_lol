@@ -282,6 +282,23 @@ def _localize_champion(name: str, champion_names: dict[str, str]) -> str:
     return champion_names.get(name, name) or name
 
 
+def _my_champion_text(
+    state: MatchState | None, champion_names: dict[str, str] | None = None
+) -> str:
+    """提示语开头的「主人玩的是 X」。认不出主人时返回空串。
+
+    为什么每条播报都带：2026-12-27 用户反馈"换英雄的时候会读错英雄"。
+    击杀播报里只出现被杀的那个英雄，模型没有"主人这局玩的是谁"这个锚点，
+    谈到主人自己时就会凭上下文猜一个。把这个锚点放进每条提示语，
+    模型就不需要猜。
+    """
+    if state is None or state.me is None:
+        return ""
+    name = (champion_names or {}).get(state.me.champion, state.me.champion)
+    name = str(name or "").strip()
+    return f"主人玩的是 {name}。" if name else ""
+
+
 def _localize_names(text: str, champion_names: dict[str, str]) -> str:
     """把一句话里出现的英雄名替换成中文。用于直出文本（不经模型）。"""
     if not champion_names:
@@ -704,19 +721,23 @@ def build_event_cue(
     # 跟主人这一刻几杀几刀没有关系，塞进来只会让模型答非所问。
     # body 自己以"。"结尾，补战绩时要先剥掉它再拼，否则会出现"。。"。
     head = _strip_tail(body)
+    # 主人玩的是谁在上面的 whoami 里已经说了，这里只给数字，不再重复英雄名
+    # （早先是整行 one_line，会拼出"主人玩的是 亚索。…主人现在 疾风剑豪"）。
     with_stats = me is not None and include_stats and key not in _NO_STATS_KEYS
-    stats = me.one_line() if with_stats else ""
+    stats = me.kda_labelled if with_stats else ""
     tail = f"主人现在 {stats}。" if stats else ""
     legend = _KDA_LEGEND if stats else ""
+    # 主人玩的是谁 —— 每条都带上，模型谈主人时才不会猜错英雄。
+    whoami = _my_champion_text(state, champion_names)
     if key in _NO_TIME_KEYS:
         # 不带时间：(地图·模式) 仍然保留，帮模型确定场景。
         text = (
-            f"（主人正在玩英雄联盟，{where}。"
+            f"（主人正在玩英雄联盟，{where}。{whoami}"
             f"{head}。{tail}{legend}{_SPEAK_INSTRUCTION}）"
         )
     else:
         text = (
-            f"（主人正在玩英雄联盟，{where}，对局时间 {clock}。"
+            f"（主人正在玩英雄联盟，{where}，对局时间 {clock}。{whoami}"
             f"{head}。{tail}{legend}{_SPEAK_INSTRUCTION}）"
         )
     return Cue(
@@ -738,8 +759,9 @@ def build_summary_cue(
     """定期战况小结。"""
     names = champion_names or {}
     detail = _localize_names(state.summary_text(), names)
+    whoami = _my_champion_text(state, names)
     text = (
-        f"（主人正在玩英雄联盟，这是当前战况：\n{detail}\n"
+        f"（主人正在玩英雄联盟，{whoami}这是当前战况：\n{detail}\n"
         f"比分：{state.score_line()}。\n"
         f"{_KDA_LEGEND}\n"
         f"{_speak_instruction('点评一句当前局势，一到两句')}）"
@@ -900,7 +922,12 @@ class OthersMultikill:
             "at": now,
         }
 
-    def flush(self, now: float, state: MatchState) -> list[Cue]:
+    def flush(
+        self,
+        now: float,
+        state: MatchState,
+        champion_names: dict[str, str] | None = None,
+    ) -> list[Cue]:
         """攒够时间的产出播报。返回 0 或 1 条。"""
         out: list[Cue] = []
         for name in list(self._pending):
@@ -908,16 +935,18 @@ class OthersMultikill:
             if now - item["at"] < self.settle_seconds:
                 continue
             del self._pending[name]
-            cue = _multikill_cue(item, state)
+            cue = _multikill_cue(item, state, champion_names)
             if cue is not None:
                 out.append(cue)
         return out
 
-    def force_flush(self, state: MatchState) -> list[Cue]:
+    def force_flush(
+        self, state: MatchState, champion_names: dict[str, str] | None = None
+    ) -> list[Cue]:
         """不等攒够，立刻产出。对局结束时用。"""
         out: list[Cue] = []
         for name in list(self._pending):
-            cue = _multikill_cue(self._pending.pop(name), state)
+            cue = _multikill_cue(self._pending.pop(name), state, champion_names)
             if cue is not None:
                 out.append(cue)
         return out
@@ -927,7 +956,11 @@ class OthersMultikill:
         return len(self._pending)
 
 
-def _multikill_cue(item: dict[str, Any], state: MatchState) -> Cue | None:
+def _multikill_cue(
+    item: dict[str, Any],
+    state: MatchState,
+    champion_names: dict[str, str] | None = None,
+) -> Cue | None:
     labels = {3: "三杀", 4: "四杀", 5: "五杀"}
     label = labels.get(item["streak"], f"{item['streak']} 连杀")
     side = item.get("side")
@@ -939,8 +972,9 @@ def _multikill_cue(item: dict[str, Any], state: MatchState) -> Cue | None:
         prefix = ""
     who = item.get("who") or "有人"
     body = f"{prefix}{who} 拿了{label}！"
-    # 多杀不带对局时间（2026-11-18 用户指定）。
-    text = f"（主人正在玩英雄联盟。{body}{_SPEAK_INSTRUCTION}）"
+    # 多杀不带对局时间（2026-11-18 用户指定）；主人玩的是谁要带上。
+    whoami = _my_champion_text(state, champion_names)
+    text = f"（主人正在玩英雄联盟。{whoami}{body}{_SPEAK_INSTRUCTION}）"
     return Cue(
         key="multikill",
         text=text,
@@ -991,23 +1025,30 @@ class MyMultikill:
             "at": now,
         }
 
-    def flush(self, now: float, state: MatchState) -> list[Cue]:
+    def flush(
+        self,
+        now: float,
+        state: MatchState,
+        champion_names: dict[str, str] | None = None,
+    ) -> list[Cue]:
         if self._pending is None:
             return []
         if now - self._pending["at"] < self.settle_seconds:
             return []
         item = self._pending
         self._pending = None
-        cue = _my_multikill_cue(item, state)
+        cue = _my_multikill_cue(item, state, champion_names)
         return [cue] if cue is not None else []
 
-    def force_flush(self, state: MatchState) -> list[Cue]:
+    def force_flush(
+        self, state: MatchState, champion_names: dict[str, str] | None = None
+    ) -> list[Cue]:
         """不等攒够，立刻产出。对局结束时用。"""
         if self._pending is None:
             return []
         item = self._pending
         self._pending = None
-        cue = _my_multikill_cue(item, state)
+        cue = _my_multikill_cue(item, state, champion_names)
         return [cue] if cue is not None else []
 
     @property
@@ -1015,13 +1056,21 @@ class MyMultikill:
         return 1 if self._pending is not None else 0
 
 
-def _my_multikill_cue(item: dict[str, Any], state: MatchState) -> Cue | None:
+def _my_multikill_cue(
+    item: dict[str, Any],
+    state: MatchState,
+    champion_names: dict[str, str] | None = None,
+) -> Cue | None:
     streak = int(item.get("streak") or 0)
     label = _MY_MULTIKILL_LABELS.get(streak, "主人五杀！")
     # 刻意**不带**战绩、不带对局时间：五杀本身就是最高光，
     # 后面跟一行"13—0—1，16 级"反而把它稀释成一条战报。
     # 这句话要短、要能直接喊出来。
-    text = f"（主人刚刚在英雄联盟里拿到了成绩：{label}{_SPEAK_INSTRUCTION}）"
+    whoami = _my_champion_text(state, champion_names)
+    text = (
+        f"（主人刚刚在英雄联盟里拿到了成绩：{whoami}{label}"
+        f"{_SPEAK_INSTRUCTION}）"
+    )
     return Cue(
         key="multikill",
         text=text,

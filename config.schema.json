@@ -632,7 +632,22 @@
             "zh-TW": "数据消失后额外等这么久收集 GameEnd。接口在结算瞬间会短暂断流，GameEnd 有时晚几秒才到；超时才判定真的没收到（播报里就不提输赢）。",
             "en": "数据消失后额外等这么久收集 GameEnd。接口在结算瞬间会短暂断流，GameEnd 有时晚几秒才到；超时才判定真的没收到（播报里就不提输赢）。"
           },
-          "default": 30.0
+          "default": 28.0
+        },
+        "aram_end_wait_seconds": {
+          "type": "number",
+          "title": "大乱斗等 GameEnd 的宽限期（秒）",
+          "x-title-i18n": {
+            "zh-CN": "大乱斗等 GameEnd 的宽限期（秒）",
+            "zh-TW": "大亂鬥等 GameEnd 的寬限期（秒）",
+            "en": "ARAM GameEnd grace (seconds)"
+          },
+          "x-description-i18n": {
+            "zh-CN": "嚎哭深渊系（大乱斗等）在数据消失后额外等多久 GameEnd。投降时 GameEnd 常常不来，短局没必要久等。",
+            "zh-TW": "嚎哭深淵系（大亂鬥等）在資料消失後額外等多久 GameEnd。投降時 GameEnd 常常不來，短局沒必要久等。",
+            "en": "Extra wait for GameEnd in ARAM maps after data disappears."
+          },
+          "default": 15.0
         },
         "min_broadcast_game_seconds": {
           "type": "number",

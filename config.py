@@ -106,6 +106,7 @@ SCALAR_KEYS: frozenset[str] = frozenset(
         "join_replay_max_game_time_seconds",
         "game_over_grace_seconds",
         "game_end_wait_seconds",
+        "aram_end_wait_seconds",
         "min_broadcast_game_seconds",
         "window_seconds",
         "merge_max_items",
@@ -230,7 +231,11 @@ class PluginConfig:
     # 实测：接口在结算瞬间会短暂断流，GameEnd 有时晚几秒才到。早先只用
     # game_over_grace(20s) 做兜底，来不及就漏掉输赢（11-25 有 2 局这样）。
     # 这里再宽限一段时间，专门用来 "等 GameEnd 到"；超时才算真的没收到。
-    game_end_wait: float = 30.0
+    game_end_wait: float = 28.0
+
+    # 嚎哭深渊系（大乱斗等）在数据消失后额外等多久 GameEnd —— 更短。
+    # 投降时 GameEnd 常常不来，大乱斗本来就短，没有理由让用户干等。
+    aram_end_wait: float = 15.0
 
     # 对局时长低于这个秒数、且战绩全 0 的，不播结算。
     #
@@ -350,7 +355,10 @@ class PluginConfig:
                 0.0, _float(raw.get("join_replay_max_game_time_seconds"), 90.0)
             ),
             game_over_grace=max(0.0, _float(raw.get("game_over_grace_seconds"), 20.0)),
-            game_end_wait=max(0.0, _float(raw.get("game_end_wait_seconds"), 30.0)),
+            game_end_wait=max(0.0, _float(raw.get("game_end_wait_seconds"), 28.0)),
+            aram_end_wait=max(
+                0.0, _float(raw.get("aram_end_wait_seconds"), 15.0)
+            ),
             min_broadcast_game_seconds=max(
                 0.0, _float(raw.get("min_broadcast_game_seconds"), 180.0)
             ),

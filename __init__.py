@@ -41,6 +41,7 @@ from .cues import (
     OthersMultikill,
     _is_nexus_turret,
     _localize_champion,
+    _my_champion_text,
     _normalize_body,
     _parse_structure,
     _side_from_team_tag,
@@ -394,12 +395,12 @@ class NekoLolPlugin(NekoPluginBase):
 
         # 别人的三杀以上：攒够 settle 秒再播，一波连杀只播最高那条。
         # 提交后仍由档位（常规档）和窗口决定什么时候真正说出口。
-        for cue in self._others_multi.flush(now, state):
+        for cue in self._others_multi.flush(now, state, self._champion_names):
             self._record_recent(state, cue)
             self._narrator.submit(cue, now)
 
         # 主人自己的多杀：攒 4 秒取最高档，只播一句。
-        for cue in self._my_multi.flush(now, state):
+        for cue in self._my_multi.flush(now, state, self._champion_names):
             self._record_recent(state, cue)
             self._narrator.submit(cue, now)
 
@@ -420,7 +421,11 @@ class NekoLolPlugin(NekoPluginBase):
             for m in milestones_due:
                 cue = Cue(
                     key="milestone",
-                    text=f"（主人正在玩英雄联盟。{m.text}{_SPEAK_INSTRUCTION}）",
+                    text=(
+                        f"（主人正在玩英雄联盟。"
+                        f"{_my_champion_text(state, self._champion_names)}"
+                        f"{m.text}{_SPEAK_INSTRUCTION}）"
+                    ),
                     priority=PRIORITIES["milestone"],
                     meta={"kind": "milestone", "milestone": m.key},
                     body=_normalize_body(m.text),
@@ -555,8 +560,16 @@ class NekoLolPlugin(NekoPluginBase):
             self._cursor = -1
             self._log(f"[对局] 新对局开始：{state.map_name}·{state.game_mode}")
 
-    def _emit_post_game(self, now: float) -> None:
-        """播一次赛后总结。已经播过就不再播（GameEnd 路径优先）。"""
+    def _emit_post_game(
+        self, now: float, pending_items: list[str] | None = None
+    ) -> None:
+        """播一次赛后总结。已经播过就不再播（GameEnd 路径优先）。
+
+        ``pending_items`` 是调用方已经从窗口里取出来的内容。调用方先取了
+        再传进来，是为了让"先取窗口、再发总结"这个顺序可控 —— 早先这里
+        自己取，但调用方还会先 force_flush 一轮，结果用户先听到一波塔，
+        再听到总结，等太久。
+        """
         if self._post_game_sent:
             return
         if not self._cfg.post_game_summary or self._last_state is None:
@@ -584,7 +597,9 @@ class NekoLolPlugin(NekoPluginBase):
             return
         # 窗口里还攒着的推塔/兵营等 —— 对局结束了，再等窗口就没机会说，
         # 所以并进这一条一起报，而不是先单独发一轮。
-        pending = self._narrator.take_pending_bodies()
+        pending = pending_items
+        if pending is None:
+            pending = self._narrator.take_pending_bodies()
         cue = build_post_game_cue(
             self._last_state,
             champion_names=self._champion_names,
@@ -618,13 +633,22 @@ class NekoLolPlugin(NekoPluginBase):
         # 实测 11-25 有 2 局：打了半小时、战绩正常，但 GameEnd 晚到，
         # 结果播报里没有输赢。接口在结算瞬间会短暂断流，晚几秒才发
         # GameEnd 是常态，所以这里专门留一段"等 GameEnd"的时间。
+        #
+        # 但投降时 GameEnd 常常根本不来（实测 12-26/27 有多局等了满 30 秒
+        # 才播，用户觉得太慢）。所以给一个上限更短的"无结果宽限"：
+        # 打了几十分钟的局，等在 28 秒内就到；嚎哭深渊这种短局更短。
+        # 拿到了 GameEnd 的话根本不会走到这里（上面有 early return）。
+        end_wait = self._cfg.game_end_wait
+        last = self._last_state
+        if last is not None and getattr(last, "is_aram", False):
+            end_wait = min(end_wait, self._cfg.aram_end_wait)
         if not self._game_result and elapsed < (
-            self._cfg.game_over_grace + self._cfg.game_end_wait
+            self._cfg.game_over_grace + end_wait
         ):
             self._log(
                 f"[对局] 数据中断（第 {self._miss_count} 次，已持续 {elapsed:.0f} 秒），"
                 f"仍在等 GameEnd（最多再等 "
-                f"{self._cfg.game_over_grace + self._cfg.game_end_wait - elapsed:.0f} 秒）"
+                f"{self._cfg.game_over_grace + end_wait - elapsed:.0f} 秒）"
             )
             return
 
@@ -639,7 +663,7 @@ class NekoLolPlugin(NekoPluginBase):
         else:
             self._log(
                 f"[对局] 对局数据持续消失，判定本局结束"
-                f"（等了 {self._cfg.game_end_wait:.0f} 秒仍没收到 GameEnd，"
+                f"（等了 {end_wait:.0f} 秒仍没收到 GameEnd，"
                 f"播报里不提输赢）"
             )
 
@@ -647,18 +671,26 @@ class NekoLolPlugin(NekoPluginBase):
         # 而"水晶爆炸前刚拿的那个人头"恰恰是值得说的。
         # 先把窗口里攒着的结算掉 —— 对局都结束了，再等窗口就没意义了。
         # 必须排在赛后总结之前：总结是 force 的，会先把自己那份发掉。
-        self._narrator.force_flush(now)
+        #
+        # 2026-12-27 用户反馈投降局要等太久：以前先发一波攒着的塔/兵营，
+        # 再发赛后总结，用户要多等一条语音才听到"这局结束了"。现在把
+        # 窗口内容直接并进总结那条（take_pending_bodies），只出一条。
+        pending_bodies = self._narrator.take_pending_bodies()
 
-        for cue in self._others_multi.force_flush(self._last_state):
+        for cue in self._others_multi.force_flush(
+            self._last_state, self._champion_names
+        ):
             self._record_recent(self._last_state, cue)
             self._narrator.submit(cue, now)
 
         # 主人自己的多杀也别落下：如果刚拿完就结束，攒着的那句要放出来。
-        for cue in self._my_multi.force_flush(self._last_state):
+        for cue in self._my_multi.force_flush(
+            self._last_state, self._champion_names
+        ):
             self._record_recent(self._last_state, cue)
             self._narrator.submit(cue, now)
 
-        self._emit_post_game(now)
+        self._emit_post_game(now, pending_items=pending_bodies)
 
         # 刻意**不**重置 self._cursor：万一是误判，恢复后还要靠它接着往下走。
         # 真正换局时由 _adopt_session 依据 gameTime 倒流来重置。
@@ -892,7 +924,11 @@ class NekoLolPlugin(NekoPluginBase):
             key=key,
             # body 已经被 _normalize_body 补过句号，这里不能再加一个，
             # 否则会拼出"影流之主。。"
-            text=f"（主人正在玩英雄联盟。{body}{assist_hint}{_SPEAK_INSTRUCTION}）",
+            text=(
+                f"（主人正在玩英雄联盟。"
+                f"{_my_champion_text(state, self._champion_names)}"
+                f"{body}{assist_hint}{_SPEAK_INSTRUCTION}）"
+            ),
             priority=PRIORITIES[key],
             meta={"kind": kind, "streak": self._my_streak},
             body=body,

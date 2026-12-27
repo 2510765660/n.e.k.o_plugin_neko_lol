@@ -59,7 +59,10 @@ join_replay_max_game_time_seconds = 90.0
 game_over_grace_seconds = 20.0
 # 数据消失后**额外等多久 GameEnd**（秒）。接口在结算瞬间会短暂断流，
 # GameEnd 有时晚几秒才到；这段宽限期专门用来等它，超时才判定真的没收到。
-game_end_wait_seconds = 30.0
+# 投降时 GameEnd 常常不来，等满这段会显得很慢 —— 所以别调太大。
+game_end_wait_seconds = 28.0
+# 嚎哭深渊系（大乱斗等）额外等多久 GameEnd：更短。
+aram_end_wait_seconds = 15.0
 # 对局时长低于这个秒数、且战绩全 0 的，不播结算（多半是选人阶段就断了）。
 min_broadcast_game_seconds = 180.0
 
