@@ -221,6 +221,8 @@ class NekoLolPlugin(NekoPluginBase):
         # 刚播报过的一血：(被拿者, 事件时间)。同一次击杀接口会**同时**发
         # FirstBlood 和 ChampionKill，只该说"一血"那一句。
         self._first_blood_suppress: tuple[str, float] | None = None
+        # 同一击杀的被杀者（只用于判断"主人被对面拿一血"）。
+        self._first_blood_victim: str = ""
         # 双方各拿了几条小龙。接口不给"这是第几条"，只能自己数。
         # 换局时清零（见 _adopt_session）。
         # 本局双方各拆掉几座塔。接口不给，只能数 TurretKilled 事件。
@@ -472,6 +474,7 @@ class NekoLolPlugin(NekoPluginBase):
         # 刚播报过的一血：(被拿者, 事件时间)。同一次击杀接口会**同时**发
         # FirstBlood 和 ChampionKill，只该说"一血"那一句。
         self._first_blood_suppress: tuple[str, float] | None = None
+        self._first_blood_victim = ""
         # 本局双方各拆掉几座塔（跨局要清零）。
         self._turret_counts = {"ally": 0, "enemy": 0}
         # 双方各拿了几条小龙。接口不给"这是第几条"，只能自己数。
@@ -786,16 +789,42 @@ class NekoLolPlugin(NekoPluginBase):
     # ── 事件处理器 ──────────────────────────────────────────────
 
     def _prescan_first_blood(self, events: list[dict]) -> None:
-        """记下本批里的一血归属，供 ChampionKill 抑制用。"""
+        """记下本批里的一血：击杀者 + 被杀者，供播报与抑制用。
+
+        FirstBlood 的 ``Recipient`` 是**击杀者**（2026-12-31 复核），没有
+        被杀者字段 —— 所以"主人被对面拿一血"必须看同一击杀的 ChampionKill
+        才知道死的是谁。这里顺带把配对的那条找出来。
+        """
         for event in events:
             if str(event.get("EventName") or "") != "FirstBlood":
                 continue
             recipient = str(event.get("Recipient") or "").strip()
-            if recipient:
-                self._first_blood_suppress = (
-                    recipient,
-                    float(event.get("EventTime") or 0.0),
-                )
+            if not recipient:
+                continue
+            when = float(event.get("EventTime") or 0.0)
+            self._first_blood_suppress = (recipient, when)
+            self._first_blood_victim = self._paired_first_blood_victim(
+                events, recipient, when
+            )
+
+    @staticmethod
+    def _paired_first_blood_victim(
+        events: list[dict], killer: str, when: float
+    ) -> str:
+        """同一击杀的那条 ChampionKill 里，被杀的是谁。找不到返回空串。"""
+        for other in events:
+            if str(other.get("EventName") or "") != "ChampionKill":
+                continue
+            if abs(float(other.get("EventTime") or 0.0) - when) > 3.0:
+                continue
+            names = (
+                str(other.get("KillerName") or "").strip(),
+                str(other.get("VictimName") or "").strip(),
+            )
+            if killer not in names:
+                continue
+            return names[1]
+        return ""
 
     def _announces_assists(self, state: MatchState) -> bool:
         """要不要播"主人助攻"的人头。
@@ -1189,6 +1218,7 @@ class NekoLolPlugin(NekoPluginBase):
             dragon_counts=self._dragon_counts,
             soul_type=self._soul_type,
             include_stats=allow_stats,
+            first_blood_victim=self._first_blood_victim,
         )
         if cue is None:
             return

@@ -553,11 +553,16 @@ def build_event_cue(
     dragon_counts: dict[str, int] | None = None,
     soul_type: str | None = None,
     include_stats: bool = True,
+    first_blood_victim: str = "",
 ) -> Cue | None:
     """把一条 Live Client Data 事件变成待播报的提示。不认识的事件返回 None。
 
     ``only_mine=True`` 时，一血只在"主人拿到"或"主人被拿"时播报；队友之间
     或对面之间的一血直接返回 ``None``。
+
+    ``first_blood_victim`` 是一血那一击杀的**被杀者**。FirstBlood 事件只有
+    击杀者（``Recipient``），判断"主人被对面拿一血"必须靠它 ——
+    只看击杀者是敌方的话，对面杀队友也会被误报成"主人被拿"。
 
     ``include_stats=False`` 时不附战绩行 —— 由调用方按冷却时间决定。
     战绩行每次要带一段格式说明（"中间的横线念成杠…"），资源类事件一场
@@ -591,27 +596,35 @@ def build_event_cue(
         body = f"主人刚开了一局英雄联盟（{where}）。{mine}{lane_text}"
 
     elif event_name == "FirstBlood":
-        # **实测结论（2026-11-30 复核）**：FirstBlood 的 Recipient 是
-        # **拿到一血的那个人（击杀者）**。
-        #
-        # 三局日志交叉验证（11-29）：
-        #   01:25 训练局  抑制：（虚空之女（电脑） → 爱好挨打）  主人=爱好挨打
-        #                 → 一血**没播**。若 Recipient 是被杀者，主人就该被播，
-        #                   与事实矛盾；所以 Recipient = 击杀者 = 电脑。
-        #   23:17、23:59  抑制：（Logos → 某某）→ **播了**。
-        #                 主人就是 Logos（killer 位置）。
-        #
-        # 11-29 早先误判成"被杀者"，是因为把日志格式看成了
-        # `victim → killer`（实际是 `killer → victim`），结论整个反了。
+        # FirstBlood 的 ``Recipient`` 是**击杀者**（2026-12-31 复核确认）：
+        # 12-26/12-29 两局里，Recipient 都是主人、而主人确实就是击杀者。
+        # 若它指被击杀者，这两局该静默而不是播"主人拿到一血"。
         recipient = str(event.get("Recipient") or "").strip()
+        victim = str(first_blood_victim or "").strip()
+        side = state.side_of(recipient)
         if state.is_me(recipient):
             body = "主人拿到了一血！"
+        elif victim and state.is_me(victim):
+            # 主人被对面拿了一血 —— 这是主人自己的事，要说。
+            # 之前只在 is_me 时播，主人被拿就整个静默了。
+            # Recipient 是击杀者，优先用他的英雄名，认不出就只用"对面"。
+            killer_player = state.find_player(recipient)
+            killer_name = ""
+            if killer_player is not None:
+                champ = str(killer_player.champion or "").strip()
+                # "未知英雄" 是解析缺省值，不是名字，别念出去
+                if champ and champ != "未知英雄":
+                    killer_name = _localize_champion(champ, names)
+            body = (
+                f"主人被对面的 {_spaced(killer_name)} 拿了一血！" if killer_name
+                else "主人被对面拿了一血！"
+            )
         elif only_mine:
-            # 不是主人拿的 —— 不关主人的事。
+            # 队友拿的 / 队友被拿的 / 阵营不明 —— 不关主人的事，也不该瞎猜。
             return None
-        elif state.side_of(recipient) == "ally":
+        elif side == "ally":
             body = "这局的一血被主人这边拿走了。"
-        elif state.side_of(recipient) == "enemy":
+        elif side == "enemy":
             body = "这局的一血被对面拿走了。"
         else:
             body = "这局的一血已经产生了。"

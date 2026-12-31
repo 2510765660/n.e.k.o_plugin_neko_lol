@@ -1688,20 +1688,92 @@ class TestOnlyMyEvents(unittest.TestCase):
         self.assertIn("主人拿到了一血", cue.text, cue.text)
 
     def test_first_blood_not_mine_is_silent(self):
-        """接口只给"谁被拿一血"，给不了"谁拿的"。
+        """队友拿到的一血不关主人的事，静默。
 
-        所以只要被杀的不是主人自己，就分不清是不是主人拿的 —— 按新规则
-        一律不播，避免出现"这局的一血被主人这边拿走了"这种可能猜错的话。
+        ``Recipient`` = 击杀者（2026-12-31 复核确认）。队友击杀 → 不播。
         """
-        for recipient in ("队友A", "敌人A"):
-            self.assertIsNone(
-                cues.build_event_cue(
-                    {"EventName": "FirstBlood", "Recipient": recipient},
-                    self.state,
-                    only_mine=True,
-                ),
-                f"recipient={recipient} 时不该播报",
+        self.assertIsNone(
+            cues.build_event_cue(
+                {"EventName": "FirstBlood", "Recipient": "队友A"},
+                self.state,
+                only_mine=True,
+            ),
+            "队友拿一血不该播报",
+        )
+
+    def test_first_blood_taken_from_me_is_reported(self):
+        """主人被对面拿一血 —— 这是主人的事，必须播，且方向要对。
+
+        之前只在 Recipient == 主人时播，主人被拿就整个静默。
+        Recipient = 击杀者、first_blood_victim = 被杀者；两个都看才能确定
+        "主人被对面拿"（只看击杀者是敌方的话，对面杀队友也会误报）。
+        """
+        cue = cues.build_event_cue(
+            {"EventName": "FirstBlood", "Recipient": "敌人A"},
+            self.state,
+            only_mine=True,
+            first_blood_victim="我",
+        )
+        self.assertIsNotNone(cue, "主人被拿一血却没播")
+        self.assertIn("主人被对面", cue.text, cue.text)
+        # 带上击杀者的英雄名（敌人A = Zed）
+        self.assertIn("Zed", cue.text, cue.text)
+        self.assertNotIn("主人拿到了", cue.text, "方向反了")
+
+    def test_first_blood_enemy_killed_teammate_is_silent(self):
+        """对面拿了一血，但死的是队友 —— 不是主人的事，别乱报"主人被拿"。"""
+        self.assertIsNone(
+            cues.build_event_cue(
+                {"EventName": "FirstBlood", "Recipient": "敌人A"},
+                self.state,
+                only_mine=True,
+                first_blood_victim="队友A",
+            ),
+            "对面杀队友被误报成主人被拿一血",
+        )
+
+    def test_first_blood_without_victim_is_silent(self):
+        """认不出被杀者（比如配对的那条 ChampionKill 还没到）时保持静默。
+
+        宁可不报，也不能在不知道死的是谁的时候说"主人被拿一血"。
+        """
+        self.assertIsNone(
+            cues.build_event_cue(
+                {"EventName": "FirstBlood", "Recipient": "敌人A"},
+                self.state,
+                only_mine=True,
+            ),
+            "认不出被杀者时不该播",
+        )
+
+    def test_first_blood_taken_from_me_unknown_killer(self):
+        """认得出是对面、但认不出他的英雄名时，退化成"主人被对面拿了一血"。"""
+        players = [
+            _player("我", "Yasuo", "ORDER"),
+            # 敌人但英雄名是空的 —— 只能确定"对面"，念不出英雄
+            _player("敌人A", "", "CHAOS"),
+        ]
+        state = game_model.MatchState.from_all_game_data(
+            _all_game_data(players=players), trust_lane_order=True
+        )
+        cue = cues.build_event_cue(
+            {"EventName": "FirstBlood", "Recipient": "敌人A"},
+            state,
+            only_mine=True,
+            first_blood_victim="我",
+        )
+        self.assertIsNotNone(cue, "主人被拿一血却没播")
+        self.assertIn("主人被对面拿了一血", cue.text, cue.text)
+
+    def test_first_blood_unknown_recipient_stays_silent(self):
+        """连阵营都判不出（名字不在名单里）时保持静默，不瞎猜。"""
+        self.assertIsNone(
+            cues.build_event_cue(
+                {"EventName": "FirstBlood", "Recipient": "陌生的敌人"},
+                self.state,
+                only_mine=True,
             )
+        )
 
     def test_first_blood_full_mode_names_the_side(self):
         """only_mine=False 时，按**拿到一血的人**所属阵营说清楚。"""

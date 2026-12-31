@@ -418,6 +418,42 @@ class TestSessionLifecycle(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(h.count("一血"), 1, f"[{order}] 一血播了多次：{h.texts}")
 
+    async def test_first_blood_taken_from_me_is_announced(self):
+        """主人被对面拿一血：要播，而且不能同时再播"被 X 击杀了"。"""
+        h = await self._harness()
+        _start_fresh_game(h)
+        await h.poll(times=1)
+
+        # 敌方击杀主人：FirstBlood(Recipient=击杀者) + ChampionKill(敌人A→我)
+        h.client.events.append(
+            fixtures.simple_event(1, "FirstBlood", Recipient="敌人A", at=30.0)
+        )
+        h.client.events.append(fixtures.kill_event(2, "敌人A", "我", at=30.0))
+        h.client.data = fixtures.make_all_game_data(game_time=30.0)
+        await h.poll(times=10, dt=2.0)
+
+        # 英雄名两侧会补空格（_spaced），所以按正则匹配
+        self.assertRegex(h.texts, r"主人被对面的\s+Zed\s+拿了一血")
+        self.assertNotIn("主人拿到了", h.texts, "方向反了")
+        # 一血那击杀不该再播一遍"主人被 X 击杀了"
+        self.assertEqual(h.count("拿了一血"), 1, h.texts)
+        self.assertNotIn("击杀了", h.texts, f"一血同时播了击杀：{h.texts}")
+
+    async def test_first_blood_enemy_killed_teammate_not_reported_as_mine(self):
+        """对面拿一血、死的是队友 —— 不该说"主人被对面拿了一血"。"""
+        h = await self._harness()
+        _start_fresh_game(h)
+        await h.poll(times=1)
+
+        h.client.events.append(
+            fixtures.simple_event(1, "FirstBlood", Recipient="敌人A", at=30.0)
+        )
+        h.client.events.append(fixtures.kill_event(2, "敌人A", "队友A", at=30.0))
+        h.client.data = fixtures.make_all_game_data(game_time=30.0)
+        await h.poll(times=10, dt=2.0)
+
+        self.assertNotIn("一血", h.texts, f"队友的一血不该播：{h.texts}")
+
     async def test_later_kill_is_not_suppressed(self):
         """抑制只针对一血那一次击杀，之后的击杀照常播。"""
         h = await self._harness()
