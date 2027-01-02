@@ -49,6 +49,10 @@ _GAME_MODES: dict[str, str] = {
 
 TEAM_LABELS = {"ORDER": "蓝色方", "CHAOS": "红色方"}
 
+# ``gameMode`` 为 CLASSIC 时的显示名。排位和普通匹配都返回它，
+# 所以只当地图标签用，不当作"模式"报给模型（见 MatchState.where_label）。
+_CLASSIC_LABEL = _GAME_MODES["CLASSIC"]
+
 
 def _as_int(value: Any, default: int = 0) -> int:
     try:
@@ -352,6 +356,20 @@ class MatchState:
         minutes, seconds = divmod(rem, 60)
         return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
 
+    @property
+    def where_label(self) -> str:
+        """提示语里的「在哪打的」：地图，必要时补上模式。
+
+        ``CLASSIC`` **不写**。接口对排位和普通匹配都返回 ``CLASSIC``，
+        翻成「经典」会让打排位的人看到一句错话（2026-12-31 用户反馈
+        "明明打的是排位模式，显示的是别的"）。既然是插件分不清的事，
+        就不要在提示语里断言 —— 只报地图，模型也不会因此说错。
+        其他模式（嚎哭深渊·极地大乱斗、训练模式…）照旧写清楚。
+        """
+        if self.game_mode and self.game_mode != _CLASSIC_LABEL:
+            return f"{self.map_name}·{self.game_mode}"
+        return self.map_name
+
     # ── 渲染 ────────────────────────────────────────────────────
 
     def summary_text(self, *, with_items: bool = False) -> str:
@@ -360,7 +378,7 @@ class MatchState:
             return f"对局进行到 {self.game_time_label}，但读不到自己的数据。"
 
         lines = [
-            f"对局时间 {self.game_time_label}（{self.map_name}·{self.game_mode}）",
+            f"对局时间 {self.game_time_label}（{self.where_label}）",
             f"主人：{self.me.one_line(with_items=with_items)}",
         ]
         if self.allies:
@@ -478,7 +496,7 @@ class MatchState:
             return f"这局打完了，一共打了 {duration}。"
 
         label = RESULT_LABELS.get(str(result or "").strip(), "")
-        head = f"对局结束：{self.map_name}·{self.game_mode}，一共打了 {duration}"
+        head = f"对局结束：{self.where_label}，一共打了 {duration}"
         head = f"{head}，{label}。" if label else f"{head}。"
 
         parts = [

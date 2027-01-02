@@ -2032,6 +2032,35 @@ class TestLaneInference(unittest.TestCase):
         self.assertIn("主人走上单", cue.body)
         self.assertIn("Irelia", cue.body)
 
+    def test_game_start_prompt_has_no_duplicated_phrases(self):
+        """开局提示语里「主人玩的是 X」「（地图·模式）」都只能出现一次。
+
+        2026-12-31 实测发出去是这样（头部 whoami/where + body 自己又写一遍）：
+          主人正在玩英雄联盟，召唤师峡谷·经典。主人玩的是 大虫子。
+          主人刚开了一局英雄联盟（召唤师峡谷·经典）。主人玩的是 大虫子。
+        整段重复了两遍，模型读到什么可想而知。
+        """
+        cue = cues.build_event_cue({"EventName": "GameStart"}, self._state())
+        self.assertEqual(cue.text.count("主人玩的是"), 1, cue.text)
+        self.assertEqual(cue.text.count("召唤师峡谷"), 1, cue.text)
+
+    def test_classic_mode_is_not_shown_as_a_mode(self):
+        """CLASSIC 不写「经典」—— 排位和匹配接口都返回它，写了就是断言错话。"""
+        classic = self._state(mode="CLASSIC")
+        self.assertEqual(classic.where_label, "召唤师峡谷")
+        cue = cues.build_event_cue({"EventName": "GameStart"}, classic)
+        self.assertNotIn("经典", cue.text, cue.text)
+
+        # 其他模式照旧写清楚
+        self.assertEqual(
+            self._state(map_number=12, mode="ARAM").where_label,
+            "嚎哭深渊·极地大乱斗",
+        )
+        self.assertEqual(
+            self._state(mode="PRACTICETOOL").where_label,
+            "召唤师峡谷·训练模式",
+        )
+
     def test_game_start_omits_lane_when_disabled(self):
         cue = cues.build_event_cue(
             {"EventName": "GameStart"}, self._state(trust=False)

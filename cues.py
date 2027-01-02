@@ -574,12 +574,11 @@ def build_event_cue(
     if key is None:
         return None
 
-    where = f"{state.map_name}·{state.game_mode}"
+    where = state.where_label
     clock = state.game_time_label
 
     if event_name == "GameStart":
         me = state.me
-        mine = f"主人玩的是 {_localize_champion(me.champion, names)}。" if me else ""
         # 分路对位。只有排位/灵活排位顺序固定，且必须是召唤师峡谷征召局
         # （state.lanes_trusted 已经把这两层都卡住了）。
         lane_text = ""
@@ -593,7 +592,10 @@ def build_event_cue(
                 )
             elif lane:
                 lane_text = f"主人走{lane}。"
-        body = f"主人刚开了一局英雄联盟（{where}）。{mine}{lane_text}"
+        # 不重复写英雄名和地图 —— 提示语头部已经有 whoami 和 where 了，
+        # 这里再写一遍会变成「主人玩的是 X。主人刚开了一局…（地图）。主人
+        # 玩的是 X。」（2026-12-31 实测就是这个样子）。
+        body = f"主人刚开了一局英雄联盟。{lane_text}"
 
     elif event_name == "FirstBlood":
         # FirstBlood 的 ``Recipient`` 是**击杀者**（2026-12-31 复核确认）：
